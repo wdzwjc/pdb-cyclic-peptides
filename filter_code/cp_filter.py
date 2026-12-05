@@ -401,7 +401,7 @@ def _are_chains_superimposed(sc1: SubchainInfo, sc2: SubchainInfo) -> bool:
 
 
 def _is_covalent_pair(el1: str, el2: str, dist: float, strict: bool = True) -> bool:
-    if dist < 1.10:
+    if dist < 1.02:
         return False
     pair = tuple(sorted((el1, el2)))
     if pair == ("S", "S"):
@@ -1340,6 +1340,10 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
                                 order = 2
                             elif pair_names == {"CBC", "CBJ"}:
                                 order = 1
+                        # When carboxylic acid DBH forms an amide by losing O9 instead of O17 (e.g. 2WHY Bacillibactin),
+                        # remaining O17 is the carbonyl oxygen C21=O17.
+                        if cid == "DBH" and "O9" not in local_map and {a1_name, a2_name} == {"C21", "O17"}:
+                            order = 2
                         _add_bond(u_i, v_i, order, arom, inter_res=False)
 
                     # Neutralize trivalent S+ charge artifact if its bogus chord bond was removed
@@ -1442,10 +1446,26 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
             u = _lookup_atom(c["a1"], c["s1"], c["at1"], c["auth_a1"], c["auth_s1"])
             v = _lookup_atom(c["a2"], c["s2"], c["at2"], c["auth_a2"], c["auth_s2"])
 
-            # Validate bond distance & valence when both atoms are resolved
+            # Validate bond distance & valence when both atoms are resolved.
+            # If an explicit _struct_conn 'covale' link points to a residue's carbonyl oxygen 'O'
+            # (already valence 2, e.g. 6W17 Phalloidin CYS7.O -> HYP1.N), redirect to that same
+            # residue's carbonyl carbon 'C' if within 2.10 A and valence permits.
             valid_bond = True
             if u is not None and v is not None and u != v:
                 au, av = atoms[u], atoms[v]
+                if c["type"] == "covale":
+                    if au.element == "O" and au.atom_name == "O" and val_sum[u] >= 2 and av.element in ("N", "O"):
+                        c_alt = atom_lookup.get((au.asym_id, au.seq_key, "C"))
+                        if c_alt is not None and c_alt != v and val_sum[c_alt] + 1 <= 4:
+                            ac = atoms[c_alt]
+                            if 0.85 <= math.dist((ac.x, ac.y, ac.z), (av.x, av.y, av.z)) <= 2.10:
+                                u, au = c_alt, ac
+                    elif av.element == "O" and av.atom_name == "O" and val_sum[v] >= 2 and au.element in ("N", "O"):
+                        c_alt = atom_lookup.get((av.asym_id, av.seq_key, "C"))
+                        if c_alt is not None and c_alt != u and val_sum[c_alt] + 1 <= 4:
+                            ac = atoms[c_alt]
+                            if 0.85 <= math.dist((au.x, au.y, au.z), (ac.x, ac.y, ac.z)) <= 2.10:
+                                v, av = c_alt, ac
                 d_uv = math.dist((au.x, au.y, au.z), (av.x, av.y, av.z))
                 if d_uv < 0.85 or d_uv > 3.20:
                     valid_bond = False
