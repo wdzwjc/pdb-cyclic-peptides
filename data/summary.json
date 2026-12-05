@@ -4,8 +4,8 @@
   "scan_errors": 0,
   "raw_cp_chains": 6787,
   "unique_cp_pdb_pairs": 3966,
-  "unique_pdb_entries": 3643,
-  "unique_2d_graphs": 3078,
+  "unique_pdb_entries": 3639,
+  "unique_2d_graphs": 3077,
   "high_confidence_graphs": 2738,
   "low_confidence_graphs": 298,
   "review_graphs": 0,
@@ -18,7 +18,7 @@
     "low_amide_hybrid_macrocycle": 162,
     "low_amide_peptidomimetic_2amides": 131,
     "cyclic_depsipeptide": 48,
-    "proposed_removal_audit": 42,
+    "proposed_removal_audit": 41,
     "modified_cyclic_peptide_ripp": 6,
     "peptidic_macrocycle_aa_motifs": 4,
     "small_ring_9_11_cp": 4,
@@ -30,7 +30,7 @@
     "non_polymer_macrocycle": 531,
     "head_to_tail": 426,
     "sidechain_or_staple": 424,
-    "thioether": 400,
+    "thioether": 399,
     "depsipeptide_ester": 340,
     "other_macrocycle": 15
   },
@@ -39,6 +39,6 @@
   "detail_chunk_size": 50,
   "num_svg_chunks": 31,
   "num_detail_chunks": 62,
-  "proposed_removal_graphs": 42,
-  "manually_removed_count": 41
+  "proposed_removal_graphs": 41,
+  "manually_removed_count": 42
 }
