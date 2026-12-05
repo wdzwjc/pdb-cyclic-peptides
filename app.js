@@ -944,13 +944,13 @@
     const chip = document.querySelector(`.chip[data-preset="${name}"]`);
     if (chip) chip.classList.add("active");
 
-    if (name === "ha40_60") {
-      state.haMin = 40;
-      state.haMax = 60;
-      $("ha-min").value = "40";
-      $("ha-max").value = "60";
-      $("ha-slider-min").value = "40";
-      $("ha-slider-max").value = "60";
+    if (name === "ha_le96") {
+      state.haMin = 0;
+      state.haMax = 96;
+      $("ha-min").value = "0";
+      $("ha-max").value = "96";
+      $("ha-slider-min").value = "0";
+      $("ha-slider-max").value = "96";
     } else if (name === "vilya_riptides") {
       state.conf = "high";
       state.ringMin = 12;
