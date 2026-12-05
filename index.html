@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PDB Cyclic Peptide Atlas — All-Atom 2D &amp; 3D Explorer</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+  <script src="https://3dmol.org/build/3Dmol-min.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 36 36" width="32" height="32">
+            <circle cx="18" cy="18" r="13" fill="none" stroke="#38bdf8" stroke-width="2.8" stroke-dasharray="6 3"/>
+            <circle cx="18" cy="5" r="3" fill="#38bdf8"/>
+            <circle cx="30" cy="14" r="3" fill="#818cf8"/>
+            <circle cx="26" cy="28" r="3" fill="#34d399"/>
+            <circle cx="10" cy="28" r="3" fill="#f472b6"/>
+            <circle cx="6" cy="14" r="3" fill="#fbbf24"/>
+          </svg>
+        </div>
+        <div>
+          <h1>PDB Cyclic Peptide Atlas</h1>
+          <p class="subtitle">Comprehensive Vilya-aligned catalog of cyclic &amp; macrocyclic peptides from PDB (&le; 256 heavy atoms), grouped by 2D molecular graph with interactive 3D coordinates</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button id="btn-methodology" class="btn btn-outline" type="button">Methodology &amp; Filter Code</button>
+        <button id="btn-export-csv" class="btn btn-outline" type="button">Export CSV</button>
+        <button id="btn-export-json" class="btn btn-primary" type="button">Export JSON</button>
+      </div>
+    </div>
+  </header>
+
+  <section class="stats-strip" id="stats-strip">
+    <div class="stat-card">
+      <span class="stat-label">Matching 2D Graphs</span>
+      <span class="stat-val" id="stat-matching">—</span>
+      <span class="stat-sub" id="stat-total-graphs">of — total</span>
+    </div>
+    <div class="stat-card">
+      <span class="stat-label">High-Confidence CPs</span>
+      <span class="stat-val accent-green" id="stat-high">—</span>
+      <span class="stat-sub">Vilya-aligned &amp; polypeptide CPs</span>
+    </div>
+    <div class="stat-card">
+      <span class="stat-label">Lower-Confidence CPs</span>
+      <span class="stat-val accent-amber" id="stat-low">—</span>
+      <span class="stat-sub">Small-ring, hybrids &amp; borderline</span>
+    </div>
+    <div class="stat-card">
+      <span class="stat-label">Matching PDB Entries</span>
+      <span class="stat-val accent-blue" id="stat-pdbs">—</span>
+      <span class="stat-sub" id="stat-scanned">Scanned — PDB mmCIFs</span>
+    </div>
+  </section>
+
+  <main class="layout">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-header">
+        <h2>Filters</h2>
+        <button id="btn-reset" class="btn-link" type="button">Reset all</button>
+      </div>
+
+      <div class="filter-block">
+        <label class="filter-label" for="search-input">Search</label>
+        <input id="search-input" type="search" placeholder="PDB ID (1CWA), sequence, SMILES, name, CP00001..." autocomplete="off" />
+      </div>
+
+      <div class="filter-block">
+        <span class="filter-label">Quick Presets</span>
+        <div class="preset-chips" id="preset-chips">
+          <button class="chip" data-preset="all" type="button">All (&le;256 HA)</button>
+          <button class="chip" data-preset="ha40_60" type="button">40–60 Heavy Atoms</button>
+          <button class="chip" data-preset="vilya_riptides" type="button">Vilya Riptides-like</button>
+          <button class="chip" data-preset="high" type="button">High Confidence</button>
+          <button class="chip" data-preset="low" type="button">Lower Confidence</button>
+          <button class="chip" data-preset="noncanon" type="button">Non-Canonical</button>
+          <button class="chip" data-preset="bound" type="button">Protein-Bound</button>
+        </div>
+      </div>
+
+      <div class="filter-block highlight-block">
+        <div class="label-row">
+          <span class="filter-label">Heavy Atoms (HA)</span>
+          <span class="range-readout" id="ha-readout">12 – 256</span>
+        </div>
+        <div class="dual-inputs">
+          <input id="ha-min" type="number" min="0" max="256" value="0" aria-label="Minimum heavy atoms" />
+          <span class="dash">–</span>
+          <input id="ha-max" type="number" min="0" max="256" value="256" aria-label="Maximum heavy atoms" />
+        </div>
+        <div class="dual-slider-wrap">
+          <div class="slider-track"></div>
+          <div class="slider-fill" id="ha-slider-fill"></div>
+          <input id="ha-slider-min" type="range" min="0" max="256" value="0" />
+          <input id="ha-slider-max" type="range" min="0" max="256" value="256" />
+        </div>
+        <div class="mini-chips">
+          <button class="mini-chip" data-ha="12,40" type="button">&le;40</button>
+          <button class="mini-chip" data-ha="40,60" type="button">40–60</button>
+          <button class="mini-chip" data-ha="60,100" type="button">60–100</button>
+          <button class="mini-chip" data-ha="100,160" type="button">100–160</button>
+          <button class="mini-chip" data-ha="160,256" type="button">160–256</button>
+        </div>
+        <div class="histogram" id="ha-histogram" title="Heavy atom distribution of matching 2D graphs"></div>
+      </div>
+
+      <div class="filter-block">
+        <span class="filter-label">Confidence Tier</span>
+        <div class="segmented" id="conf-seg">
+          <button class="seg-btn active" data-conf="all" type="button">All</button>
+          <button class="seg-btn" data-conf="high" type="button">High</button>
+          <button class="seg-btn" data-conf="low" type="button">Lower Conf.</button>
+        </div>
+      </div>
+
+      <div class="filter-block">
+        <div class="label-row">
+          <span class="filter-label">Max Ring Size (atoms)</span>
+        </div>
+        <div class="dual-inputs">
+          <input id="ring-min" type="number" min="0" max="256" placeholder="Min (e.g. 12)" />
+          <span class="dash">–</span>
+          <input id="ring-max" type="number" min="0" max="256" placeholder="Max" />
+        </div>
+        <div class="mini-chips">
+          <button class="mini-chip" data-ring="12," type="button">&ge;12 (Vilya)</button>
+          <button class="mini-chip" data-ring="9,11" type="button">9–11 (Small)</button>
+          <button class="mini-chip" data-ring="," type="button">Any</button>
+        </div>
+      </div>
+
+      <div class="filter-block">
+        <span class="filter-label">Residue Count</span>
+        <div class="dual-inputs">
+          <input id="res-min" type="number" min="0" max="60" placeholder="Min" />
+          <span class="dash">–</span>
+          <input id="res-max" type="number" min="0" max="60" placeholder="Max (e.g. 20)" />
+        </div>
+      </div>
+
+      <div class="filter-block">
+        <span class="filter-label">Amide Bonds in Ring</span>
+        <div class="dual-inputs">
+          <input id="amide-min" type="number" min="0" max="50" placeholder="Min (e.g. 3)" />
+          <span class="dash">–</span>
+          <input id="amide-max" type="number" min="0" max="50" placeholder="Max" />
+        </div>
+      </div>
+
+      <div class="filter-block">
+        <span class="filter-label">Molecular Weight (Da)</span>
+        <div class="dual-inputs">
+          <input id="mw-min" type="number" min="0" max="5000" placeholder="Min" />
+          <span class="dash">–</span>
+          <input id="mw-max" type="number" min="0" max="5000" placeholder="Max" />
+        </div>
+      </div>
+
+      <div class="filter-block">
+        <label class="filter-label" for="canon-select">Residue Chemistry</label>
+        <select id="canon-select">
+          <option value="all">All (Canonical &amp; Non-Canonical)</option>
+          <option value="noncanon">Non-Canonical / Modified / Hybrid</option>
+          <option value="canon">Canonical 20 L-Amino Acids Only</option>
+        </select>
+      </div>
+
+      <div class="filter-block">
+        <label class="filter-label" for="receptor-select">Receptor Context</label>
+        <select id="receptor-select">
+          <option value="all">All</option>
+          <option value="bound">Has Protein-Bound Structure</option>
+          <option value="unbound">Has Unbound / Standalone Structure</option>
+          <option value="covalent">Covalent to Receptor Protein</option>
+        </select>
+      </div>
+
+      <div class="filter-block">
+        <label class="filter-label" for="method-select">Experimental Method</label>
+        <select id="method-select">
+          <option value="all">All Methods</option>
+          <option value="X-RAY">X-Ray Diffraction</option>
+          <option value="NMR">Solution / Solid-State NMR</option>
+          <option value="ELECTRON MICROSCOPY">Cryo-EM</option>
+        </select>
+      </div>
+
+      <div class="filter-block">
+        <label class="filter-label" for="max-res-input">Best Resolution &le; (&Aring;)</label>
+        <input id="max-res-input" type="number" step="0.1" min="0.5" max="15" placeholder="e.g. 3.0" />
+      </div>
+
+      <div class="filter-block">
+        <label class="filter-label" for="reason-select">Classification Rule / Reason</label>
+        <select id="reason-select">
+          <option value="all">All Reasons</option>
+        </select>
+      </div>
+
+      <div class="filter-block">
+        <span class="filter-label">Cyclization Motifs</span>
+        <div id="cyc-checkboxes" class="checkbox-list"></div>
+      </div>
+    </aside>
+
+    <section class="content">
+      <div class="toolbar">
+        <div class="toolbar-left">
+          <span id="results-summary" class="results-summary">Loading dataset...</span>
+        </div>
+        <div class="toolbar-right">
+          <label class="inline-label">Sort:
+            <select id="sort-select">
+              <option value="pdbs_desc">Most PDB Structures</option>
+              <option value="ha_asc">Heavy Atoms (Low &rarr; High)</option>
+              <option value="ha_desc">Heavy Atoms (High &rarr; Low)</option>
+              <option value="ring_desc">Largest Macrocycle Ring</option>
+              <option value="mw_asc">Molecular Weight (Low &rarr; High)</option>
+              <option value="res_asc">Best Resolution</option>
+              <option value="date_desc">Newest PDB Release</option>
+            </select>
+          </label>
+          <label class="inline-label">Per page:
+            <select id="per-page-select">
+              <option value="24">24</option>
+              <option value="48" selected>48</option>
+              <option value="96">96</option>
+            </select>
+          </label>
+          <div class="view-toggle">
+            <button id="btn-grid" class="icon-btn active" title="Card grid view" type="button">Grid</button>
+            <button id="btn-table" class="icon-btn" title="Compact table view" type="button">Table</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="loading-banner" class="loading-banner">
+        <div class="spinner"></div>
+        <span>Loading cyclic peptide 2D molecular graph index...</span>
+      </div>
+
+      <div id="cards-grid" class="cards-grid"></div>
+      <div id="table-wrap" class="table-wrap hidden">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Group ID</th>
+              <th>Confidence</th>
+              <th>Name / Sequence</th>
+              <th>Heavy Atoms</th>
+              <th>MW (Da)</th>
+              <th>Max Ring</th>
+              <th>Ring Amides</th>
+              <th>Residues</th>
+              <th>PDBs</th>
+              <th>Best Res.</th>
+            </tr>
+          </thead>
+          <tbody id="table-body"></tbody>
+        </table>
+      </div>
+
+      <div class="pagination" id="pagination"></div>
+    </section>
+  </main>
+
+  <!-- Molecule 2D + 3D Detail Modal -->
+  <div id="detail-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-backdrop" id="modal-backdrop"></div>
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <div>
+          <div class="modal-title-row">
+            <h2 id="modal-title">CP00001</h2>
+            <span id="modal-conf-badge" class="badge"></span>
+            <span id="modal-canon-badge" class="badge"></span>
+            <span id="modal-vilya-badge" class="badge badge-blue hidden">Vilya Riptides-like</span>
+          </div>
+          <p id="modal-name" class="modal-subtitle"></p>
+        </div>
+        <button id="modal-close" class="close-btn" type="button" aria-label="Close">&times;</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="modal-col-left">
+          <div class="panel">
+            <div class="panel-header">
+              <span>2D Molecular Graph</span>
+              <span class="panel-note">Macrocycle ring highlighted in blue</span>
+            </div>
+            <div id="modal-svg" class="modal-svg-box"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header"><span>Chemical &amp; Topological Properties</span></div>
+            <div id="modal-props" class="props-grid"></div>
+            <div class="tag-section">
+              <div class="tag-label">Cyclization Motifs</div>
+              <div id="modal-cyc-tags" class="tags-row"></div>
+            </div>
+            <div class="tag-section">
+              <div class="tag-label">Classification Reasons</div>
+              <div id="modal-reason-tags" class="tags-row"></div>
+            </div>
+            <div id="modal-iso-section" class="tag-section hidden">
+              <div class="tag-label">Stereoisomers (Same 2D Connectivity)</div>
+              <div id="modal-iso-links" class="tags-row"></div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header"><span>Identifiers &amp; Sequence</span></div>
+            <div class="id-row">
+              <span class="id-key">Sequence / CCD</span>
+              <code id="modal-seq" class="id-val"></code>
+            </div>
+            <div class="id-row">
+              <span class="id-key">Canonical Isomeric SMILES</span>
+              <div class="copy-wrap">
+                <code id="modal-smiles" class="id-val"></code>
+                <button class="btn-mini copy-btn" data-target="modal-smiles" type="button">Copy</button>
+              </div>
+            </div>
+            <div class="id-row">
+              <span class="id-key">InChIKey</span>
+              <div class="copy-wrap">
+                <code id="modal-inchikey" class="id-val"></code>
+                <button class="btn-mini copy-btn" data-target="modal-inchikey" type="button">Copy</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-col-right">
+          <div class="panel viewer-panel">
+            <div class="panel-header viewer-header">
+              <span>Interactive 3D Coordinates</span>
+              <div class="viewer-controls">
+                <select id="conformer-select" aria-label="Select PDB conformer"></select>
+                <div class="style-btns">
+                  <button class="btn-mini style-btn active" data-style="stick" type="button">Stick</button>
+                  <button class="btn-mini style-btn" data-style="ballstick" type="button">Ball+Stick</button>
+                  <button class="btn-mini style-btn" data-style="sphere" type="button">Sphere</button>
+                  <button class="btn-mini style-btn" data-style="line" type="button">Line</button>
+                </div>
+                <button id="btn-spin" class="btn-mini" type="button">Spin</button>
+                <button id="btn-reset-3d" class="btn-mini" type="button">Reset</button>
+                <button id="btn-dl-sdf" class="btn-mini btn-accent" type="button">Download 3D SDF</button>
+              </div>
+            </div>
+            <div id="viewer-3d" class="viewer-3d"></div>
+            <div id="viewer-caption" class="viewer-caption"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <span id="modal-pdb-count">Experimental PDB Structures</span>
+              <button id="btn-dl-all-sdf" class="btn-mini" type="button">Download All 3D SDFs</button>
+            </div>
+            <div class="pdb-table-wrap">
+              <table class="pdb-table">
+                <thead>
+                  <tr>
+                    <th>PDB</th>
+                    <th>Chains</th>
+                    <th>Method</th>
+                    <th>Res (&Aring;)</th>
+                    <th>Date</th>
+                    <th>Context</th>
+                    <th>3D</th>
+                  </tr>
+                </thead>
+                <tbody id="modal-pdb-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Methodology Modal -->
+  <div id="method-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="method-backdrop"></div>
+    <div class="modal-dialog modal-narrow">
+      <div class="modal-header">
+        <h2>Methodology, Vilya Definition &amp; Filter Code</h2>
+        <button id="method-close" class="close-btn" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body-single">
+        <h3>1. Vilya-Aligned All-Atom Definition</h3>
+        <p>Following Vilya-1 (<a href="https://arxiv.org/abs/2607.09998" target="_blank" rel="noopener">arXiv:2607.09998</a>) and Vilya-2 / Riptides (<a href="https://arxiv.org/abs/2607.25156" target="_blank" rel="noopener">arXiv:2607.25156</a>), molecules are represented as uniform all-atom covalent graphs built directly from PDB mmCIF Model 1 coordinates, wwPDB Chemical Component Dictionary (CCD) bond orders/charges, sequential polymer bonds, <code>_struct_conn</code> (<code>covale</code>/<code>disulf</code>), and strict 3D covalent-distance fallback. Covalently linked small chains (e.g., peptide + TBMB/TATA staple or caps, disulfide-bridged peptide dimers) are merged into single components, while covalent bonds to large receptor proteins (&gt; 256 heavy atoms) are severed and flagged so covalent-warhead cyclic peptides are retained. Only molecules with <strong>&le; 256 heavy atoms</strong> are included.</p>
+
+        <h3>2. Two-Tier High-Recall Confidence Classification</h3>
+        <ul>
+          <li><strong>High-Confidence Cyclic Peptides:</strong> Contain a macrocyclic ring of <strong>&ge; 12 heavy atoms</strong> (via Minimum Cycle Basis or transannularly bridged rings &ge; 7) AND satisfy at least one of:
+            <ul>
+              <li><code>polypeptide_macrocycle</code>: &ge; 3 peptide residues with at least 1 ring amide or &ge; 2 peptide residues in the macrocycle ring.</li>
+              <li><code>peptidic_macrocycle_3plus_amides</code>: &ge; 3 internal amide/thioamide bonds in the macrocycle ring (Vilya-1 CSD criterion).</li>
+              <li><code>cyclic_depsipeptide</code>: &ge; 2 internal amides + &ge; 1 ester bond in the macrocycle ring.</li>
+              <li><code>peptidic_macrocycle_aa_motifs</code>: &ge; 2 internal amides + &ge; 2 &alpha;/&beta;/dehydro-amino-acid motifs in the ring.</li>
+              <li><code>modified_cyclic_peptide_ripp</code>: &ge; 2 internal amides + azole/disulfide/thioether in the ring (RiPPs, lanthipeptides, thiopeptides).</li>
+            </ul>
+          </li>
+          <li><strong>Lower-Confidence / Borderline CPs (zero-miss safety net):</strong>
+            <ul>
+              <li><code>small_ring_9_11_cp</code>: 9–11 atom cyclic peptides (e.g., cyclic tripeptides, Cys-X-Cys disulfide loops).</li>
+              <li><code>low_amide_peptidomimetic_2amides</code> / <code>low_amide_hybrid_macrocycle</code>: &ge; 12-atom ring with 1–2 amides plus amino-acid/ester/urea/sulfonamide/azole/triazole character (e.g., FK506, rapamycin, HCV macrocyclic protease inhibitors).</li>
+              <li><code>peptidomimetic_heterocycle_macrocycle</code>: &ge; 12-atom ring with peptide bioisosteres.</li>
+              <li><code>unusual_polypeptide_cycle</code> / <code>gapped_annotated_cp</code>: Unusual polypeptide cycles or PDB-annotated cyclic peptides whose resolved 3D ring is broken by missing coordinates.</li>
+            </ul>
+          </li>
+          <li><strong>Excluded Non-Peptide Macrocycles:</strong> Tetrapyrroles/hemes/chlorophylls/corrins, circular DNA/RNA/cyclic dinucleotides, cyclodextrins, crown ethers, and zero-amide polyketide macrolides.</li>
+        </ul>
+
+        <h3>3. 2D Molecular Graph Grouping</h3>
+        <p>All experimental instances are standardized with RDKit (uncharged, stereochemistry assigned from 3D PDB coordinates) and grouped by <strong>canonical isomeric SMILES</strong>. Stereoisomers sharing the same 2D connectivity (<code>canonical_connectivity_smiles</code>) are cross-linked inside the detail inspector.</p>
+
+        <h3>4. Open-Source Filter Code</h3>
+        <p>The complete parallel filter pipeline (<code>build_ccd_index.py</code>, <code>cp_filter.py</code>, <code>run_shard.py</code>, <code>merge_and_group.py</code>) is available at <a href="https://github.com/wdzwjc/pdb-cyclic-peptides/tree/main/filter_code" target="_blank" rel="noopener">github.com/wdzwjc/pdb-cyclic-peptides/tree/main/filter_code</a>.</p>
+        <div id="method-summary-box" class="summary-json-box"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
