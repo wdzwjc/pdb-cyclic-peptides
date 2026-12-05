@@ -47,6 +47,14 @@ SPECIFIC_REMOVAL_NOTES = {
     "8IY7": "Linear amyloid fibril (DIP-2I8I): adjacent stacked fibril chains were falsely merged by 3D distance fallback.",
     "7NEW": "Linear fucosylated heterochiral peptide Fdln69 falsely merged with overlapping neighbor.",
     "5CTV": "Linear peptidoglycan fragment falsely merged via overlapping atoms.",
+    "2MIP": "2-chain antiparallel superposition (HIV protease linear inhibitor BI-LA-398): chains E (occ=0.55) and G (occ=0.45) sit on top of each other with bogus inter-chain _struct_conn bonds.",
+    "7QFF": "2-chain partial-occupancy superposition: chains C (ACE-VAL-ALA-CYS-LYS, occ=0.5) and D (GLU-TYR-SER, occ=0.5) sit in the same pocket with 5 bogus inter-chain _struct_conn bonds.",
+    "5L3O": "2-chain antiparallel superposition of linear aromatic foldamer: chains E (altloc B, occ=0.5) and F (altloc A, occ=0.5) linked by 5 bogus inter-chain _struct_conn bonds.",
+    "31IB": "2-chain opposite-polarity Cryo-EM model of unknown linear substrate: chains G (13 UNK, occ=0.5) and H (13 UNK, occ=0.5) linked by bogus inter-chain _struct_conn bonds.",
+    "7MFS": "2-chain competing small-molecule ligands in the same pocket: LRY (altloc A, occ=0.5) and RFW (altloc B, occ=0.5) linked by 5 bogus inter-chain _struct_conn bonds.",
+    "9NTC": "2-chain overlapping small-molecule ligand poses in Cryo-EM pocket: A1B1J and A1B1I (23 atoms each) linked by 5 bogus inter-chain _struct_conn bonds.",
+    "8P0D": "Split-altloc single chain: residues 4-7 exist ONLY in altloc A (occ=0.5) and residues 24-27 ONLY in altloc B (occ=0.5) in the same pocket; keeping only conformer A yields a linear 4-mer.",
+    "7E9K": "Register-shifted linear peptide in one chain: residues 4-10 exist ONLY in altloc B and residues 18-23 ONLY in altloc A; keeping only conformer A yields a linear glycopeptide.",
 }
 
 
@@ -95,7 +103,7 @@ def analyze_mol_block(mol_block: str) -> dict[str, Any]:
     core = nx.k_core(g, k=2)
     if core.number_of_nodes() >= 9:
         cyc = core.number_of_edges() - core.number_of_nodes() + nx.number_connected_components(core)
-        if cyc <= 45:
+        if cyc <= 20:
             mcb = nx.minimum_cycle_basis(core)
         else:
             mol = Chem.MolFromMolBlock(mol_block, sanitize=False, removeHs=False)

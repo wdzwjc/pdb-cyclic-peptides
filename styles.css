@@ -189,7 +189,9 @@ body.inspect-mode .card-triage-row {
   align-items: center;
   gap: 5px;
   margin-right: 4px;
+  flex-shrink: 0;
 }
+.modal-nav-group .btn-mini { white-space: nowrap; }
 .modal-pos {
   font-family: 'JetBrains Mono', monospace;
   font-size: 0.75rem;

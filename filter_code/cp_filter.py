@@ -131,6 +131,7 @@ class AtomRec:
     y: float
     z: float
     bfactor: float
+    occ: float = 1.0
 
 
 @dataclass
@@ -324,18 +325,45 @@ def _deduplicate_microheterogeneity(sc: gemmi.ResidueSpan, primary_alt: str) -> 
     return out
 
 
-def _select_primary_atoms(res: gemmi.Residue, primary_alt: str = "") -> list[gemmi.Atom]:
-    """Select one primary conformer per heavy atom name using the chain-consistent primary_alt."""
+def _select_primary_atoms(
+    res: gemmi.Residue,
+    primary_alt: str = "",
+    primary_alt_coords: np.ndarray | None = None,
+) -> list[gemmi.Atom]:
+    """Select one primary conformer per heavy atom name using the chain-consistent primary_alt.
+
+    If a chain has a chosen primary_alt (e.g. 'A'), any residue whose heavy atoms belong
+    EXCLUSIVELY to competing non-empty altloc(s) (e.g. 'B'-only) is dropped IF AND ONLY IF
+    it sterically overlaps (<1.10 A) with the primary_alt atoms (eliminating register-shifted
+    or split-frame overlaps like 8P0D and 7E9K, while preserving non-overlapping split-labeled
+    symmetric cyclic peptides like 9DYZ).
+    """
+    heavy_atoms = [a for a in res if not a.element.is_hydrogen]
+    if not heavy_atoms:
+        return []
+
+    if primary_alt:
+        has_compatible = any(
+            (a.altloc in ("\x00", " ", "") or a.altloc == primary_alt)
+            for a in heavy_atoms
+        )
+        if not has_compatible:
+            if primary_alt_coords is not None and len(primary_alt_coords) > 0:
+                rpts = np.array([(a.pos.x, a.pos.y, a.pos.z) for a in heavy_atoms], dtype=np.float32)
+                diff = rpts[:, None, :] - primary_alt_coords[None, :, :]
+                min_d2 = float(np.sum(diff * diff, axis=-1).min())
+                if min_d2 < 1.10 * 1.10:
+                    # Competing altloc-only residue spatially overlaps primary conformer -> drop
+                    return []
+
     best: dict[str, gemmi.Atom] = {}
-    for atom in res:
-        if atom.element.is_hydrogen:
-            continue
+    for atom in heavy_atoms:
         name = atom.name.strip()
+        alt_new = atom.altloc if atom.altloc not in ("\x00", " ") else ""
         if name not in best:
             best[name] = atom
             continue
         prev = best[name]
-        alt_new = atom.altloc if atom.altloc not in ("\x00", " ") else ""
         alt_old = prev.altloc if prev.altloc not in ("\x00", " ") else ""
         # Priority: empty altloc > matches chain primary_alt > higher occupancy > earlier letter
         rank_new = (0 if alt_new == "" else (1 if primary_alt and alt_new == primary_alt else 2), -round(atom.occ, 3), alt_new)
@@ -343,6 +371,32 @@ def _select_primary_atoms(res: gemmi.Residue, primary_alt: str = "") -> list[gem
         if rank_new < rank_old:
             best[name] = atom
     return list(best.values())
+
+
+def _are_chains_superimposed(sc1: SubchainInfo, sc2: SubchainInfo) -> bool:
+    """Return True if two small subchains represent superimposed alternative poses
+    (disjoint pure altlocs like 'A' vs 'B', or sterically overlapping coordinates <0.95 A
+    or >=2 heavy-atom pairs <1.15 A). Such chains must NEVER be welded together — even if
+    wwPDB's automated _struct_conn table mistakenly added inter-chain covale records between them.
+    """
+    if (
+        not sc1.has_shared_alt
+        and not sc2.has_shared_alt
+        and sc1.alt_set
+        and sc2.alt_set
+        and not (sc1.alt_set & sc2.alt_set)
+    ):
+        return True
+    if sc1.coords is None or sc2.coords is None or len(sc1.coords) == 0 or len(sc2.coords) == 0:
+        return False
+    if np.any(sc1.bbox_max + 1.2 < sc2.bbox_min) or np.any(sc2.bbox_max + 1.2 < sc1.bbox_min):
+        return False
+    diff = sc1.coords[:, None, :] - sc2.coords[None, :, :]
+    d2 = np.sum(diff * diff, axis=-1)
+    min_d2 = float(d2.min())
+    if min_d2 < 0.95 * 0.95 or int(np.sum(d2 < 1.15 * 1.15)) >= 2:
+        return True
+    return False
 
 
 def _is_covalent_pair(el1: str, el2: str, dist: float, strict: bool = True) -> bool:
@@ -983,6 +1037,16 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
 
             primary_alt = _choose_subchain_primary_altloc(sc)
             dedup_residues = _deduplicate_microheterogeneity(sc, primary_alt)
+            primary_alt_coords = None
+            if primary_alt:
+                p_pts = [
+                    (a.pos.x, a.pos.y, a.pos.z)
+                    for r in dedup_residues
+                    for a in r
+                    if not a.element.is_hydrogen and a.altloc == primary_alt
+                ]
+                if p_pts:
+                    primary_alt_coords = np.asarray(p_pts, dtype=np.float32)
             sc_alt_set: set[str] = set()
             sc_has_shared_alt = False
 
@@ -990,7 +1054,7 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
                 cid = res.name.strip().upper()
                 if cid in WATER_IDS:
                     continue
-                prim_atoms = _select_primary_atoms(res, primary_alt)
+                prim_atoms = _select_primary_atoms(res, primary_alt, primary_alt_coords)
                 if not prim_atoms:
                     continue
                 for at in prim_atoms:
@@ -1014,7 +1078,7 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
                 for at in prim_atoms:
                     el = _norm_element(at.element.name)
                     pos = at.pos
-                    atom_tuples.append((at.name.strip(), el, pos.x, pos.y, pos.z, at.b_iso))
+                    atom_tuples.append((at.name.strip(), el, pos.x, pos.y, pos.z, at.b_iso, float(at.occ)))
                     coords_list.append((pos.x, pos.y, pos.z))
 
                 residues_data.append(
@@ -1110,9 +1174,13 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
         a1, a2 = c["a1"], c["a2"]
         in1, in2 = a1 in small_set, a2 in small_set
         if in1 and in2:
-            intra_small_conns.append(c)
             if a1 != a2:
+                # Guard against bogus wwPDB _struct_conn bonds linking two superimposed alternative poses
+                # (e.g. 2MIP, 7QFF, 5L3O, 31IB, 7MFS, 9NTC)
+                if _are_chains_superimposed(subchains_by_id[a1], subchains_by_id[a2]):
+                    continue
                 comp_graph.add_edge(a1, a2)
+            intra_small_conns.append(c)
         elif in1 and a2 in subchains_by_id and subchains_by_id[a2].n_heavy > MAX_HEAVY_ATOMS:
             covalent_to_receptor_asims.add(a1)
         elif in2 and a1 in subchains_by_id and subchains_by_id[a1].n_heavy > MAX_HEAVY_ATOMS:
@@ -1129,14 +1197,7 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
                 sc2 = subchains_by_id[aid2]
                 if sc2.n_heavy < 2:
                     continue
-                # Never merge disjoint pure altloc conformations (e.g. altloc 'A' chain vs altloc 'B' chain)
-                if (
-                    not sc1.has_shared_alt
-                    and not sc2.has_shared_alt
-                    and sc1.alt_set
-                    and sc2.alt_set
-                    and not (sc1.alt_set & sc2.alt_set)
-                ):
+                if _are_chains_superimposed(sc1, sc2):
                     continue
                 # Fast bounding box check (+2.5 A margin)
                 if np.any(sc1.bbox_max + 2.5 < sc2.bbox_min) or np.any(sc2.bbox_max + 2.5 < sc1.bbox_min):
@@ -1144,11 +1205,7 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
                 # Exact atom-pair check
                 diff = sc1.coords[:, None, :] - sc2.coords[None, :, :]
                 d2 = np.sum(diff * diff, axis=-1)
-                min_d2 = float(d2.min())
-                if min_d2 <= 2.35 * 2.35:
-                    # Reject superimposed partial-occupancy chains (atoms overlapping <0.95 A or >=2 pairs <1.15 A)
-                    if min_d2 < 0.95 * 0.95 or int(np.sum(d2 < 1.15 * 1.15)) >= 2:
-                        continue
+                if float(d2.min()) <= 2.35 * 2.35:
                     # Verify element-aware strict covalent threshold
                     linked = False
                     a1_list = [a for r in sc1.residues for a in r["atoms"]]
@@ -1208,7 +1265,7 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
                 ccd_atoms = ccd["atoms"] if ccd else {}
                 r_indices: list[int] = []
                 local_map: dict[str, int] = {}
-                for aname, el, x, y, z, bf in r["atoms"]:
+                for aname, el, x, y, z, bf, occ in r["atoms"]:
                     chg = ccd_atoms[aname][1] if aname in ccd_atoms else 0
                     idx = len(atoms)
                     atoms.append(
@@ -1226,6 +1283,7 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
                             y=y,
                             z=z,
                             bfactor=bf,
+                            occ=occ,
                         )
                     )
                     r_indices.append(idx)
@@ -1454,6 +1512,7 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
                     break
 
         mean_bfactor = round(float(np.mean([a.bfactor for a in atoms])), 2)
+        mean_occ = round(float(np.mean([a.occ for a in atoms])), 3)
         auth_chains = sorted({a.auth_asym_id for a in atoms})
         entity_descs = list(dict.fromkeys(sc.entity_desc for sc in sc_list if sc.entity_desc))
 
@@ -1466,6 +1525,7 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
             "entity_desc": "; ".join(entity_descs),
             "has_protein_receptor": has_receptor,
             "mean_bfactor": mean_bfactor,
+            "mean_occupancy": mean_occ,
             **clf,
         }
         results.append(record)

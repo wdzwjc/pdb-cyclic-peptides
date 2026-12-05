@@ -130,14 +130,15 @@ CONF_RANK = {"high": 0, "low": 1, "review": 2}
 
 
 def _instance_sort_key(inst: dict[str, Any]) -> tuple:
-    # Prefer high confidence > low > review, sanitized, lower resolution, lower B-factor
+    # Prefer high confidence > low > review, sanitized, highest occupancy, lower resolution, lower B-factor
     conf_rank = CONF_RANK.get(inst["confidence"], 2)
     san_rank = 0 if inst.get("sanitized", True) else 1
+    occ_val = -round(float(inst.get("mean_occupancy", 1.0)), 2)
     res = inst.get("resolution")
     res_val = float(res) if res is not None else 99.0
     bf = inst.get("mean_bfactor")
     bf_val = float(bf) if bf is not None else 999.0
-    return (conf_rank, san_rank, res_val, bf_val, inst["pdb_id"])
+    return (conf_rank, san_rank, occ_val, res_val, bf_val, inst["pdb_id"])
 
 
 def main() -> None:
