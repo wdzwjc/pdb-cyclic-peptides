@@ -244,7 +244,7 @@ def _parse_entities_and_conns(block: gemmi.cif.Block):
     )
     for row in conn_table:
         ctype = _clean_cif_str(row[0]).lower()
-        if ctype not in ("covale", "disulf"):
+        if ctype not in ("covale", "disulf", "metalc"):
             continue
         sym1 = _clean_cif_str(row[5]) if row.has(5) else "1_555"
         sym2 = _clean_cif_str(row[10]) if row.has(10) else "1_555"
@@ -1011,15 +1011,20 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
     doc = gemmi.cif.read(str(cif_path))
     block = doc.sole_block()
 
-    entity_type, entity_desc, poly_type, asym_to_entity, struct_conns = _parse_entities_and_conns(block)
+    entity_type, entity_desc, poly_type, asym_to_entity, all_struct_conns = _parse_entities_and_conns(block)
+    struct_conns = [c for c in all_struct_conns if c["type"] in ("covale", "disulf")]
+    metalc_conns = [c for c in all_struct_conns if c["type"] == "metalc"]
     st = gemmi.make_structure_from_block(block)
     if len(st) == 0:
         return []
     model = st[0]
 
-    # Collect all non-water subchains
+    # Collect all non-water subchains and all metal ion 3D coordinates (to reject false
+    # metal-bridged S-S disulfides in zinc fingers / zinc knuckles / zinc ribbons).
     subchains_by_id: dict[str, SubchainInfo] = {}
     large_receptor_coords: list[np.ndarray] = []
+    metal_coords_list: list[tuple[float, float, float]] = []
+    metal_atom_keys: set[tuple[str, str, str]] = set()
 
     for chain in model:
         for sc in chain.subchains():
@@ -1085,8 +1090,12 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
                     el = _norm_element(at.element.name)
                     pos = at.pos
                     alt_c = at.altloc if at.altloc not in ("\x00", " ") else ""
-                    atom_tuples.append((at.name.strip(), el, pos.x, pos.y, pos.z, at.b_iso, float(at.occ), alt_c))
+                    atom_name_s = at.name.strip()
+                    atom_tuples.append((atom_name_s, el, pos.x, pos.y, pos.z, at.b_iso, float(at.occ), alt_c))
                     coords_list.append((pos.x, pos.y, pos.z))
+                    if at.element.is_metal:
+                        metal_coords_list.append((pos.x, pos.y, pos.z))
+                        metal_atom_keys.add((asym_id, seq_key, atom_name_s))
 
                 residues_data.append(
                     {
@@ -1146,6 +1155,42 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
                 has_shared_alt=sc_has_shared_alt,
             )
             subchains_by_id[asym_id] = info
+
+    metal_coords_arr = np.asarray(metal_coords_list, dtype=np.float32) if metal_coords_list else None
+    metalc_by_donor: dict[tuple[str, str, str], set[tuple[str, str, str]]] = {}
+    for mc in metalc_conns:
+        k1 = (mc["a1"], mc["s1"], mc["at1"])
+        k2 = (mc["a2"], mc["s2"], mc["at2"])
+        m1 = k1 in metal_atom_keys
+        m2 = k2 in metal_atom_keys
+        if m1 and not m2:
+            metalc_by_donor.setdefault(k2, set()).add(k1)
+        elif m2 and not m1:
+            metalc_by_donor.setdefault(k1, set()).add(k2)
+        else:
+            # Fallback when metal seq_key is "." vs "": record both directions
+            metalc_by_donor.setdefault(k1, set()).add(k2)
+            metalc_by_donor.setdefault(k2, set()).add(k1)
+
+    def _share_coordinated_metal(au: AtomRec, av: AtomRec) -> bool:
+        """Return True if au and av both coordinate the SAME metal ion (via _struct_conn metalc
+        or 3D coordination <= 2.85 A). Two thiolates coordinating the same Zn/Fe/etc. ion
+        (e.g. CCHC/C2H2 zinc fingers like 9BV0, 9B0Z, 2KVH, 9OUK, 2DI2) cannot form a disulfide.
+        """
+        ku = (au.asym_id, au.seq_key, au.atom_name)
+        kv = (av.asym_id, av.seq_key, av.atom_name)
+        mu = metalc_by_donor.get(ku)
+        mv = metalc_by_donor.get(kv)
+        if mu and mv and (mu & mv):
+            return True
+        if metal_coords_arr is not None:
+            pu = np.array([au.x, au.y, au.z], dtype=np.float32)
+            pv = np.array([av.x, av.y, av.z], dtype=np.float32)
+            du2 = np.sum((metal_coords_arr - pu) ** 2, axis=-1)
+            dv2 = np.sum((metal_coords_arr - pv) ** 2, axis=-1)
+            if bool(np.any((du2 <= 2.85 * 2.85) & (dv2 <= 2.85 * 2.85))):
+                return True
+        return False
 
     small_ids = [
         aid for aid, sc in subchains_by_id.items()
@@ -1483,6 +1528,8 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
                 return False, u, v, d_uv
             if c["type"] == "disulf" and (val_sum[u] >= 2 or val_sum[v] >= 2):
                 return False, u, v, d_uv
+            if c["type"] == "disulf" and _share_coordinated_metal(au, av):
+                return False, u, v, d_uv
             if (min(u, v), max(u, v)) not in bond_set:
                 if val_sum[u] + 1 > MAX_VALENCE.get(au.element, 4) or val_sum[v] + 1 > MAX_VALENCE.get(av.element, 4):
                     return False, u, v, d_uv
@@ -1612,6 +1659,8 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
                     if val_sum[v] + 1 > MAX_VALENCE.get(av.element, 4):
                         continue
                     if au.element == "S" and av.element == "S" and (val_sum[u] >= 2 or val_sum[v] >= 2):
+                        continue
+                    if au.element == "S" and av.element == "S" and _share_coordinated_metal(au, av):
                         continue
                     _add_bond(u, v, 1, False, inter_res=True)
                     val_sum[u] += 1
