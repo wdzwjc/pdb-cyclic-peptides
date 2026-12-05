@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261205-1718" />
+  <link rel="stylesheet" href="styles.css?v=20261205-1723" />
   <script src="https://3dmol.org/build/3Dmol-min.js"></script>
 </head>
 <body>
@@ -41,7 +41,7 @@
     </div>
   </header>
 
-  <section class="stats-strip stats-strip-6" id="stats-strip">
+  <section class="stats-strip stats-strip-5" id="stats-strip">
     <div class="stat-card">
       <span class="stat-label">Matching 2D Graphs</span>
       <span class="stat-val" id="stat-matching">—</span>
@@ -56,11 +56,6 @@
       <span class="stat-label">Lower Confidence</span>
       <span class="stat-val accent-amber" id="stat-low">—</span>
       <span class="stat-sub">Complete hybrids &amp; small rings</span>
-    </div>
-    <div class="stat-card">
-      <span class="stat-label">Manually Examined</span>
-      <span class="stat-val accent-rose" id="stat-review">—</span>
-      <span class="stat-sub">Incomplete / gapped / review</span>
     </div>
     <div class="stat-card">
       <span class="stat-label">Proposed Removals</span>
@@ -94,7 +89,6 @@
           <button class="chip" data-preset="vilya_riptides" type="button">Vilya Riptides-like</button>
           <button class="chip" data-preset="high" type="button">High Confidence</button>
           <button class="chip" data-preset="low" type="button">Lower Confidence</button>
-          <button class="chip" data-preset="review" type="button">Manually Examined</button>
           <button class="chip chip-danger" data-preset="removed" type="button">Proposed Removals</button>
           <button class="chip" data-preset="warnings" type="button">Has Warnings</button>
           <button class="chip" data-preset="noncanon" type="button">Non-Canonical</button>
@@ -130,11 +124,10 @@
 
       <div class="filter-block">
         <span class="filter-label">Confidence / Audit Tier</span>
-        <div class="segmented segmented-5" id="conf-seg">
+        <div class="segmented segmented-4" id="conf-seg">
           <button class="seg-btn active" data-conf="all" type="button">All</button>
           <button class="seg-btn" data-conf="high" type="button">High</button>
           <button class="seg-btn" data-conf="low" type="button">Low</button>
-          <button class="seg-btn" data-conf="review" type="button">Exam.</button>
           <button class="seg-btn" data-conf="removed" type="button">Rem.</button>
         </div>
       </div>
@@ -473,7 +466,7 @@
         <h3>1. Vilya-Aligned All-Atom Definition</h3>
         <p>Following Vilya-1 (<a href="https://arxiv.org/abs/2607.09998" target="_blank" rel="noopener">arXiv:2607.09998</a>) and Vilya-2 / Riptides (<a href="https://arxiv.org/abs/2607.25156" target="_blank" rel="noopener">arXiv:2607.25156</a>), molecules are represented as uniform all-atom covalent graphs built directly from PDB mmCIF Model 1 coordinates, wwPDB Chemical Component Dictionary (CCD) bond orders/charges, sequential polymer bonds, <code>_struct_conn</code> (<code>covale</code>/<code>disulf</code>), and strict 3D covalent-distance fallback. Covalently linked small chains (e.g., peptide + TBMB/TATA staple or caps, disulfide-bridged peptide dimers) are merged into single components, while covalent bonds to large receptor proteins (&gt; 256 heavy atoms) are severed and flagged so covalent-warhead cyclic peptides are retained. Only molecules with <strong>&le; 256 heavy atoms</strong> are included.</p>
 
-        <h3>2. Three-Tier High-Recall Confidence Classification</h3>
+        <h3>2. Two-Tier High-Recall Confidence Classification</h3>
         <ul>
           <li><strong>High-Confidence Cyclic Peptides:</strong> Single connected, non-overlapping 3D structures with a macrocyclic ring of <strong>&ge; 12 heavy atoms</strong> (via Minimum Cycle Basis or transannularly bridged rings &ge; 7) satisfying at least one of:
             <ul>
@@ -491,12 +484,6 @@
               <li><code>peptidomimetic_heterocycle_macrocycle</code> / <code>unusual_polypeptide_cycle</code>.</li>
             </ul>
           </li>
-          <li><strong>Manually Examined / Incomplete:</strong> Quarantined structural edge cases retained for zero-miss completeness:
-            <ul>
-              <li><code>gapped_annotated_cp</code>: Real PDB-annotated cyclic peptides (head-to-tail, disulfide, lactam staple, or selenoether in <code>_struct_conn</code>) whose resolved 3D coordinates are missing disordered loop residues so the resolved graph appears open or broken.</li>
-              <li><code>disconnected_fragments_review</code> / <code>overlapping_atoms_review</code>: Multi-fragment or steric-overlap structures flagged for manual inspection.</li>
-            </ul>
-          </li>
           <li><strong>Excluded Non-Peptide Macrocycles &amp; Artifacts:</strong> Tetrapyrroles/hemes/chlorophylls/corrins, circular DNA/RNA/cyclic dinucleotides, cyclodextrins, crown ethers, zero-amide polyketide macrolides, CA-only <code>UNK</code> traces, and altloc/microheterogeneity overlaps.</li>
         </ul>
 
@@ -510,6 +497,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=20261205-1718"></script>
+  <script src="app.js?v=20261205-1723"></script>
 </body>
 </html>

@@ -375,7 +375,8 @@
     $("stat-total-graphs").textContent = `of ${fmtInt(state.allItems.length)} total 2D graphs`;
     $("stat-high").textContent = fmtInt(nHigh);
     $("stat-low").textContent = fmtInt(nLow);
-    $("stat-review").textContent = fmtInt(nReview);
+    const statRev = $("stat-review");
+    if (statRev) statRev.textContent = fmtInt(nReview);
     $("stat-removed").textContent = fmtInt(nRemoved);
     $("stat-pdbs").textContent = fmtInt(pdbSet.size);
 
