@@ -5,6 +5,7 @@
 
   const state = {
     summary: null,
+    dataVersion: "",
     allItems: [],
     itemById: new Map(),
     filtered: [],
@@ -149,7 +150,8 @@
   async function loadSvgChunk(chunkId) {
     if (state.svgCache.has(chunkId)) return state.svgCache.get(chunkId);
     if (state.svgInFlight.has(chunkId)) return state.svgInFlight.get(chunkId);
-    const fname = `data/svgs/chunk_${String(chunkId).padStart(3, "0")}.json`;
+    const qv = state.dataVersion ? `?v=${state.dataVersion}` : "";
+    const fname = `data/svgs/chunk_${String(chunkId).padStart(3, "0")}.json${qv}`;
     const p = fetch(fname)
       .then((r) => (r.ok ? r.json() : {}))
       .then((data) => {
@@ -167,7 +169,8 @@
 
   async function loadDetailChunk(chunkId) {
     if (state.detailCache.has(chunkId)) return state.detailCache.get(chunkId);
-    const fname = `data/details/chunk_${String(chunkId).padStart(3, "0")}.json`;
+    const qv = state.dataVersion ? `?v=${state.dataVersion}` : "";
+    const fname = `data/details/chunk_${String(chunkId).padStart(3, "0")}.json${qv}`;
     const res = await fetch(fname);
     if (!res.ok) throw new Error(`Failed to fetch ${fname}`);
     const data = await res.json();
@@ -1738,12 +1741,15 @@
     wireEvents();
     updateSliderVisual();
     try {
-      const [sumRes, idxRes] = await Promise.all([
-        fetch("data/summary.json"),
-        fetch("data/index.json"),
-      ]);
-      if (!sumRes.ok || !idxRes.ok) throw new Error("Dataset JSON not found");
+      const sumRes = await fetch("data/summary.json", { cache: "no-store" });
+      if (!sumRes.ok) throw new Error("Summary JSON not found");
       state.summary = await sumRes.json();
+      state.dataVersion = encodeURIComponent(
+        state.summary.data_version ||
+          `${state.summary.unique_2d_graphs}-${state.summary.unique_pdb_entries}-${state.summary.manually_removed_count || 0}`
+      );
+      const idxRes = await fetch(`data/index.json?v=${state.dataVersion}`, { cache: "no-store" });
+      if (!idxRes.ok) throw new Error("Dataset index JSON not found");
       const rawItems = await idxRes.json();
 
       for (const it of rawItems) {

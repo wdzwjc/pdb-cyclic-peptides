@@ -41,5 +41,6 @@
   "num_detail_chunks": 62,
   "proposed_removal_graphs": 34,
   "manually_removed_count": 47,
-  "nmr_average_companion_pdbs": 16
+  "nmr_average_companion_pdbs": 16,
+  "data_version": "20261205-1712"
 }
