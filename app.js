@@ -831,7 +831,7 @@
     if (cBtn) {
       cBtn.addEventListener("click", () => {
         if (state.viewer && state.selectedAtomSerial) {
-          state.viewer.zoomTo({ serial: state.selectedAtomSerial }, 260);
+          state.viewer.zoomTo({ index: state.selectedAtomSerial - 1 }, 260);
           state.viewer.render();
         }
       });
@@ -865,21 +865,21 @@
     if (!state.viewer) return;
     const det = state.currentDetail;
     const inst = det && det.instances[state.currentInstIdx];
-    const ringAtoms = (inst && inst.ring_atoms) || [];
-    const overlapAtoms = (inst && inst.overlap_atoms) || [];
+    const ringIdx = ((inst && inst.ring_atoms) || []).map((s) => s - 1).filter((i) => i >= 0);
+    const overlapIdx = ((inst && inst.overlap_atoms) || []).map((s) => s - 1).filter((i) => i >= 0);
 
     state.viewer.removeAllLabels();
     state.viewer.setStyle({}, {});
-    const useRingHighlight = state.highlightRing3D && ringAtoms.length > 0;
+    const useRingHighlight = state.highlightRing3D && ringIdx.length > 0;
 
     if (useRingHighlight) {
       // Dim non-ring side chains so the macrocycle ring pops out unmistakably in 3D
       if (state.style3d === "sphere") {
         state.viewer.setStyle({}, { sphere: { scale: 0.72, opacity: 0.55, colorscheme: "Jmol" } });
-        state.viewer.setStyle({ serial: ringAtoms }, { sphere: { scale: 0.95, color: "#f97316" } });
+        state.viewer.setStyle({ index: ringIdx }, { sphere: { scale: 0.95, color: "#f97316" } });
       } else if (state.style3d === "line") {
         state.viewer.setStyle({}, { line: { linewidth: 1.5, colorscheme: "Jmol" } });
-        state.viewer.setStyle({ serial: ringAtoms }, { stick: { radius: 0.22, color: "#f97316" } });
+        state.viewer.setStyle({ index: ringIdx }, { stick: { radius: 0.22, color: "#f97316" } });
       } else if (state.style3d === "ballstick") {
         state.viewer.setStyle(
           {},
@@ -889,7 +889,7 @@
           }
         );
         state.viewer.setStyle(
-          { serial: ringAtoms },
+          { index: ringIdx },
           {
             stick: { radius: 0.25, color: "#f97316" },
             sphere: { scale: 0.34, colorscheme: "Jmol" },
@@ -899,7 +899,7 @@
         // Default Stick with bold orange macrocycle backbone + Jmol heteroatoms
         state.viewer.setStyle({}, { stick: { radius: 0.11, opacity: 0.72, colorscheme: "Jmol" } });
         state.viewer.setStyle(
-          { serial: ringAtoms },
+          { index: ringIdx },
           { stick: { radius: state.boldRing ? 0.30 : 0.25, color: "#f97316" } }
         );
       }
@@ -922,9 +922,9 @@
     }
 
     // Highlight overlapping duplicate atoms (<0.85 A) as bright red translucent spheres
-    if (state.showOverlaps3D && overlapAtoms.length > 0) {
+    if (state.showOverlaps3D && overlapIdx.length > 0) {
       state.viewer.addStyle(
-        { serial: overlapAtoms },
+        { index: overlapIdx },
         { sphere: { radius: 0.52, color: "#ef4444", opacity: 0.85 } }
       );
     }
@@ -933,7 +933,7 @@
     if (state.selectedAtomSerial && state.parsedMol && state.parsedMol.atoms[state.selectedAtomSerial]) {
       const a = state.parsedMol.atoms[state.selectedAtomSerial];
       state.viewer.addStyle(
-        { serial: state.selectedAtomSerial },
+        { index: state.selectedAtomSerial - 1 },
         { sphere: { radius: 0.48, color: "#06b6d4", opacity: 0.85 } }
       );
       const lblTxt = a.pdb ? `#${a.serial} ${a.pdb.res}${a.pdb.seq}.${a.pdb.name}` : `#${a.serial} ${a.elem}`;
@@ -979,8 +979,8 @@
     if (inst.mol_block) {
       state.viewer.addModel(inst.mol_block, "sdf");
       state.viewer.setClickable({}, true, (atom) => {
-        if (!atom) return;
-        const ser = Number(atom.serial) || (Number(atom.index) + 1);
+        if (!atom || atom.index == null) return;
+        const ser = Number(atom.index) + 1;
         if (ser >= 1) selectAtom(ser);
       });
       apply3DStyle();
