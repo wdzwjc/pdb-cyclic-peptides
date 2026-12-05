@@ -887,6 +887,23 @@ input:focus, select:focus { outline: none; border-color: var(--blue); }
 .pdb-table th, .pdb-table td { padding: 7px 9px; border-bottom: 1px solid var(--border); text-align: left; }
 .pdb-table th { background: var(--surface); color: var(--text-muted); font-size: 0.7rem; text-transform: uppercase; position: sticky; top: 0; }
 .pdb-table tr.active-row { background: var(--blue-dim); }
+.pdb-table tr.nmr-avg-row { opacity: 0.85; background: rgba(148, 163, 184, 0.05); }
+.badge-nmr-avg {
+  background: rgba(168, 85, 247, 0.16);
+  color: #d8b4fe;
+  border: 1px solid rgba(168, 85, 247, 0.42);
+  font-size: 0.67rem;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+  margin-left: 5px;
+  white-space: nowrap;
+}
+.pdb-pill-avg {
+  background: rgba(168, 85, 247, 0.14);
+  color: #d8b4fe;
+  border-color: rgba(168, 85, 247, 0.35);
+}
 
 .summary-json-box {
   background: #090e1a;

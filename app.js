@@ -459,6 +459,10 @@
           .join("");
         const morePdbs =
           it.np > 4 ? `<span class="pdb-pill">+${it.np - 4}</span>` : "";
+        const avgPdbsPill =
+          it.avg_pdbs && it.avg_pdbs.length > 0
+            ? `<span class="pdb-pill pdb-pill-avg" title="Companion NMR average(s), not counted as separate structures: ${escapeHtml(it.avg_pdbs.join(", "))}">+${it.avg_pdbs.length} NMR avg</span>`
+            : "";
 
         return `
           <article class="cp-card ${verdictClass}" data-id="${it.id}">
@@ -477,7 +481,7 @@
                 <span class="metric-pill">Res <b>${it.nr}</b></span>
                 <span class="metric-pill">PDBs <b>${it.np}</b></span>
               </div>
-              <div class="pdb-pills">${pdbPills}${morePdbs}</div>
+              <div class="pdb-pills">${pdbPills}${morePdbs}${avgPdbsPill}</div>
               <div class="card-triage-row">
                 <button class="btn-triage t-keep ${rev.verdict === "keep" ? "active" : ""}" data-card-verdict="keep" data-gid="${it.id}" type="button">Keep</button>
                 <button class="btn-triage t-remove ${rev.verdict === "remove" ? "active" : ""}" data-card-verdict="remove" data-gid="${it.id}" type="button">Remove</button>
@@ -997,9 +1001,13 @@
       : inst.has_receptor
       ? "Bound to protein receptor"
       : "Unbound / standalone";
+    const avgFlagHtml = inst.nmr_avg_of
+      ? `<span class="badge-nmr-avg" title="${escapeHtml(inst.nmr_avg_note || "")}">${escapeHtml(inst.nmr_avg_type || "NMR avg")} of ${escapeHtml(inst.nmr_avg_of)} (not counted)</span>`
+      : "";
     $("viewer-caption").innerHTML = `
       <span>
         <b><a href="https://www.rcsb.org/structure/${inst.pdb_id}" target="_blank" rel="noopener">${inst.pdb_id}</a></b>
+        ${avgFlagHtml}
         &middot; Chain(s) ${escapeHtml(inst.auth_chains.join(", "))}
         &middot; ${escapeHtml(inst.method)} &middot; Res: ${resTxt}
         &middot; ${escapeHtml(inst.release_date || "")}
@@ -1136,7 +1144,12 @@
     sel.innerHTML = "";
     const tbody = $("modal-pdb-tbody");
     tbody.innerHTML = "";
-    $("modal-pdb-count").textContent = `Experimental PDB Structures (${det.instances.length})`;
+    const nIndepInst = det.instances.filter((x) => !x.nmr_avg_of).length;
+    const nAvgInst = det.instances.length - nIndepInst;
+    $("modal-pdb-count").textContent =
+      nAvgInst > 0
+        ? `Experimental PDB Structures (${nIndepInst} + ${nAvgInst} NMR avg, uncounted)`
+        : `Experimental PDB Structures (${det.instances.length})`;
 
     det.instances.forEach((inst, idx) => {
       const has3d = Boolean(inst.mol_block);
@@ -1144,19 +1157,24 @@
         const opt = document.createElement("option");
         opt.value = String(idx);
         const rStr = inst.resolution != null ? `${inst.resolution}Å` : inst.method.split(" ")[0];
-        opt.textContent = `${inst.pdb_id} (Ch ${inst.auth_chains.join(",")}, ${rStr})`;
+        const avgSuffix = inst.nmr_avg_of ? ` — ${inst.nmr_avg_type || "avg"} of ${inst.nmr_avg_of}, uncounted` : "";
+        opt.textContent = `${inst.pdb_id} (Ch ${inst.auth_chains.join(",")}, ${rStr}${avgSuffix})`;
         sel.appendChild(opt);
       }
 
       const tr = document.createElement("tr");
       tr.dataset.idx = String(idx);
+      if (inst.nmr_avg_of) tr.classList.add("nmr-avg-row");
       const ctxBadge = inst.covalent_to_receptor
         ? `<span class="badge badge-low">Covalent</span>`
         : inst.has_receptor
         ? `<span class="badge badge-blue">Bound</span>`
         : `<span class="badge badge-neutral">Unbound</span>`;
+      const avgBadge = inst.nmr_avg_of
+        ? `<span class="badge-nmr-avg" title="${escapeHtml(inst.nmr_avg_note || "")}">${escapeHtml(inst.nmr_avg_type || "NMR avg")} of ${escapeHtml(inst.nmr_avg_of)}</span>`
+        : "";
       tr.innerHTML = `
-        <td><a href="https://www.rcsb.org/structure/${inst.pdb_id}" target="_blank" rel="noopener"><b>${inst.pdb_id}</b></a></td>
+        <td><a href="https://www.rcsb.org/structure/${inst.pdb_id}" target="_blank" rel="noopener"><b>${inst.pdb_id}</b></a>${avgBadge}</td>
         <td>${escapeHtml(inst.auth_chains.join(", "))}${inst.n_copies > 1 ? ` (&times;${inst.n_copies})` : ""}</td>
         <td>${escapeHtml(inst.method.replace("X-RAY DIFFRACTION", "X-RAY").replace("SOLUTION NMR", "NMR").replace("ELECTRON MICROSCOPY", "Cryo-EM"))}</td>
         <td>${inst.resolution != null ? inst.resolution.toFixed(2) : "—"}</td>
@@ -1656,7 +1674,7 @@
       const header = [
         "group_id", "confidence", "reason", "canonical", "heavy_atoms", "mol_weight",
         "max_ring_size", "ring_amides", "residues", "n_pdbs", "best_resolution",
-        "pdb_ids", "smiles", "inchikey", "name",
+        "pdb_ids", "nmr_avg_pdbs_uncounted", "smiles", "inchikey", "name",
       ];
       const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
       const lines = [header.join(",")];
@@ -1675,6 +1693,7 @@
             it.np,
             it.res ?? "",
             it.all_pdbs.join(";"),
+            (it.avg_pdbs || []).join(";"),
             it.smi,
             it.ik,
             it.n,
@@ -1700,6 +1719,7 @@
         residues: it.nr,
         n_pdbs: it.np,
         pdb_ids: it.all_pdbs,
+        nmr_avg_pdbs_uncounted: it.avg_pdbs || [],
         best_resolution: it.res,
         smiles: it.smi,
         inchikey: it.ik,
@@ -1735,6 +1755,7 @@
           it.ik,
           it.r,
           it.all_pdbs.join(" "),
+          (it.avg_pdbs || []).join(" "),
         ]
           .join(" ")
           .toLowerCase();

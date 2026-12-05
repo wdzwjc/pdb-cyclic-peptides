@@ -4,16 +4,16 @@
   "scan_errors": 0,
   "raw_cp_chains": 6787,
   "unique_cp_pdb_pairs": 3966,
-  "unique_pdb_entries": 3639,
-  "unique_2d_graphs": 3077,
-  "high_confidence_graphs": 2738,
+  "unique_pdb_entries": 3623,
+  "unique_2d_graphs": 3076,
+  "high_confidence_graphs": 2737,
   "low_confidence_graphs": 298,
   "review_graphs": 0,
   "vilya_riptides_like_graphs": 1948,
   "canonical_graphs": 995,
   "non_canonical_graphs": 2074,
   "reason_counts": {
-    "polypeptide_macrocycle": 2503,
+    "polypeptide_macrocycle": 2502,
     "peptidic_macrocycle_3plus_amides": 177,
     "low_amide_hybrid_macrocycle": 162,
     "low_amide_peptidomimetic_2amides": 131,
@@ -28,7 +28,7 @@
     "disulfide": 1314,
     "bicyclic_or_polycyclic": 1028,
     "non_polymer_macrocycle": 531,
-    "head_to_tail": 426,
+    "head_to_tail": 425,
     "sidechain_or_staple": 424,
     "thioether": 399,
     "depsipeptide_ester": 340,
@@ -40,5 +40,6 @@
   "num_svg_chunks": 31,
   "num_detail_chunks": 62,
   "proposed_removal_graphs": 41,
-  "manually_removed_count": 42
+  "manually_removed_count": 42,
+  "nmr_average_companion_pdbs": 16
 }
