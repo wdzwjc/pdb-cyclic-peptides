@@ -5,15 +5,15 @@
   "raw_cp_chains": 6787,
   "unique_cp_pdb_pairs": 3966,
   "unique_pdb_entries": 3590,
-  "unique_2d_graphs": 3036,
-  "high_confidence_graphs": 2738,
+  "unique_2d_graphs": 3033,
+  "high_confidence_graphs": 2735,
   "low_confidence_graphs": 298,
   "review_graphs": 0,
   "vilya_riptides_like_graphs": 1948,
   "canonical_graphs": 995,
   "non_canonical_graphs": 2074,
   "reason_counts": {
-    "polypeptide_macrocycle": 2503,
+    "polypeptide_macrocycle": 2500,
     "peptidic_macrocycle_3plus_amides": 177,
     "low_amide_hybrid_macrocycle": 162,
     "low_amide_peptidomimetic_2amides": 131,
@@ -24,13 +24,13 @@
     "peptidomimetic_heterocycle_macrocycle": 1
   },
   "cyclization_counts": {
-    "disulfide": 1313,
-    "bicyclic_or_polycyclic": 1027,
+    "disulfide": 1312,
+    "bicyclic_or_polycyclic": 1024,
     "non_polymer_macrocycle": 531,
     "head_to_tail": 425,
     "sidechain_or_staple": 404,
-    "thioether": 398,
-    "depsipeptide_ester": 337
+    "thioether": 395,
+    "depsipeptide_ester": 334
   },
   "max_heavy_atoms": 256,
   "svg_chunk_size": 100,
@@ -40,7 +40,7 @@
   "proposed_removal_graphs": 0,
   "manually_removed_count": 81,
   "nmr_average_companion_pdbs": 16,
-  "data_version": "20261205-1958",
+  "data_version": "20261205-2004",
   "metal_coordinated_graphs": 133,
   "metal_coordinated_instances": 147,
   "virtual_metal_ions_total": 192

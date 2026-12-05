@@ -133,6 +133,7 @@ class AtomRec:
     bfactor: float
     occ: float = 1.0
     auth_seq: str = ""
+    altloc: str = ""
 
 
 @dataclass
@@ -237,6 +238,8 @@ def _parse_entities_and_conns(block: gemmi.cif.Block):
             "?ptnr1_auth_seq_id",
             "?ptnr2_auth_asym_id",
             "?ptnr2_auth_seq_id",
+            "?pdbx_ptnr1_label_alt_id",
+            "?pdbx_ptnr2_label_alt_id",
         ],
     )
     for row in conn_table:
@@ -262,6 +265,8 @@ def _parse_entities_and_conns(block: gemmi.cif.Block):
                 "auth_s1": _clean_cif_str(row[12]) if row.has(12) else "",
                 "auth_a2": _clean_cif_str(row[13]) if row.has(13) else "",
                 "auth_s2": _clean_cif_str(row[14]) if row.has(14) else "",
+                "alt1": _clean_cif_str(row[15]) if row.has(15) else "",
+                "alt2": _clean_cif_str(row[16]) if row.has(16) else "",
             }
         )
 
@@ -1079,7 +1084,8 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
                 for at in prim_atoms:
                     el = _norm_element(at.element.name)
                     pos = at.pos
-                    atom_tuples.append((at.name.strip(), el, pos.x, pos.y, pos.z, at.b_iso, float(at.occ)))
+                    alt_c = at.altloc if at.altloc not in ("\x00", " ") else ""
+                    atom_tuples.append((at.name.strip(), el, pos.x, pos.y, pos.z, at.b_iso, float(at.occ), alt_c))
                     coords_list.append((pos.x, pos.y, pos.z))
 
                 residues_data.append(
@@ -1266,7 +1272,7 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
                 ccd_atoms = ccd["atoms"] if ccd else {}
                 r_indices: list[int] = []
                 local_map: dict[str, int] = {}
-                for aname, el, x, y, z, bf, occ in r["atoms"]:
+                for aname, el, x, y, z, bf, occ, alt_c in r["atoms"]:
                     chg = ccd_atoms[aname][1] if aname in ccd_atoms else 0
                     idx = len(atoms)
                     atoms.append(
@@ -1286,6 +1292,7 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
                             bfactor=bf,
                             occ=occ,
                             auth_seq=r["auth_seq"],
+                            altloc=alt_c,
                         )
                     )
                     r_indices.append(idx)
@@ -1440,38 +1447,48 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
                 return idx
             return atom_lookup_auth.get((auth_a, auth_s, atom_name))
 
-        for c in intra_small_conns:
+        # Process 'covale' before 'disulf' so true thioacetal C-S bonds (e.g. Echinomycin N2C.CB-NCY.SG)
+        # saturate sulfur valence before evaluating any spurious automated 'disulf' S-S records.
+        ordered_conns = sorted(intra_small_conns, key=lambda x: 0 if x["type"] == "covale" else 1)
+        for c in ordered_conns:
             if c["a1"] not in comp_set or c["a2"] not in comp_set:
                 continue
             u = _lookup_atom(c["a1"], c["s1"], c["at1"], c["auth_a1"], c["auth_s1"])
             v = _lookup_atom(c["a2"], c["s2"], c["at2"], c["auth_a2"], c["auth_s2"])
 
-            # Validate bond distance & valence when both atoms are resolved.
-            # If an explicit _struct_conn 'covale' link points to a residue's carbonyl oxygen 'O'
-            # (already valence 2, e.g. 6W17 Phalloidin CYS7.O -> HYP1.N), redirect to that same
-            # residue's carbonyl carbon 'C' if within 2.10 A and valence permits.
+            # Validate comp_id, altloc, bond distance & valence when both atoms are resolved.
+            # Reject cross-conformer _struct_conn leaks in microheterogeneous chains (e.g. Echinomycin
+            # N2C/NCY altloc A vs B in 3GO3/1XVK/2ADW/1PFE) and reject bogus 'disulf' bonds on
+            # already-divalent thioether sulfurs (e.g. Echinomycin 5YTY/8XP8 2.90 A S-S artifacts).
             valid_bond = True
             if u is not None and v is not None and u != v:
                 au, av = atoms[u], atoms[v]
-                if c["type"] == "covale":
-                    if au.element == "O" and au.atom_name == "O" and val_sum[u] >= 2 and av.element in ("N", "O"):
-                        c_alt = atom_lookup.get((au.asym_id, au.seq_key, "C"))
-                        if c_alt is not None and c_alt != v and val_sum[c_alt] + 1 <= 4:
-                            ac = atoms[c_alt]
-                            if 0.85 <= math.dist((ac.x, ac.y, ac.z), (av.x, av.y, av.z)) <= 2.10:
-                                u, au = c_alt, ac
-                    elif av.element == "O" and av.atom_name == "O" and val_sum[v] >= 2 and au.element in ("N", "O"):
-                        c_alt = atom_lookup.get((av.asym_id, av.seq_key, "C"))
-                        if c_alt is not None and c_alt != u and val_sum[c_alt] + 1 <= 4:
-                            ac = atoms[c_alt]
-                            if 0.85 <= math.dist((au.x, au.y, au.z), (ac.x, ac.y, ac.z)) <= 2.10:
-                                v, av = c_alt, ac
-                d_uv = math.dist((au.x, au.y, au.z), (av.x, av.y, av.z))
-                if d_uv < 0.85 or d_uv > 3.20:
+                if (c["c1"] and au.comp_id != c["c1"]) or (c["c2"] and av.comp_id != c["c2"]):
                     valid_bond = False
-                elif (min(u, v), max(u, v)) not in bond_set:
-                    if val_sum[u] + 1 > MAX_VALENCE.get(au.element, 4) or val_sum[v] + 1 > MAX_VALENCE.get(av.element, 4):
+                elif (c.get("alt1") and au.altloc and c["alt1"] != au.altloc) or (c.get("alt2") and av.altloc and c["alt2"] != av.altloc):
+                    valid_bond = False
+                else:
+                    if c["type"] == "covale":
+                        if au.element == "O" and au.atom_name == "O" and val_sum[u] >= 2 and av.element in ("N", "O"):
+                            c_alt = atom_lookup.get((au.asym_id, au.seq_key, "C"))
+                            if c_alt is not None and c_alt != v and val_sum[c_alt] + 1 <= 4:
+                                ac = atoms[c_alt]
+                                if 0.85 <= math.dist((ac.x, ac.y, ac.z), (av.x, av.y, av.z)) <= 2.10:
+                                    u, au = c_alt, ac
+                        elif av.element == "O" and av.atom_name == "O" and val_sum[v] >= 2 and au.element in ("N", "O"):
+                            c_alt = atom_lookup.get((av.asym_id, av.seq_key, "C"))
+                            if c_alt is not None and c_alt != u and val_sum[c_alt] + 1 <= 4:
+                                ac = atoms[c_alt]
+                                if 0.85 <= math.dist((au.x, au.y, au.z), (ac.x, ac.y, ac.z)) <= 2.10:
+                                    v, av = c_alt, ac
+                    d_uv = math.dist((au.x, au.y, au.z), (av.x, av.y, av.z))
+                    if d_uv < 0.85 or d_uv > 3.20:
                         valid_bond = False
+                    elif c["type"] == "disulf" and (val_sum[u] >= 2 or val_sum[v] >= 2):
+                        valid_bond = False
+                    elif (min(u, v), max(u, v)) not in bond_set:
+                        if val_sum[u] + 1 > MAX_VALENCE.get(au.element, 4) or val_sum[v] + 1 > MAX_VALENCE.get(av.element, 4):
+                            valid_bond = False
 
             if not valid_bond:
                 continue
@@ -1546,6 +1563,8 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
                     if val_sum[u] + 1 > MAX_VALENCE.get(au.element, 4):
                         continue
                     if val_sum[v] + 1 > MAX_VALENCE.get(av.element, 4):
+                        continue
+                    if au.element == "S" and av.element == "S" and (val_sum[u] >= 2 or val_sum[v] >= 2):
                         continue
                     _add_bond(u, v, 1, False, inter_res=True)
                     val_sum[u] += 1
