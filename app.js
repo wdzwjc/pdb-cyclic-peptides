@@ -49,6 +49,8 @@
     viewer: null,
     style3d: "stick",
     spinning: false,
+    selectedAtomSerial: null, // 1-based serial in current 3D instance
+    parsedMol: null,          // parsed atoms, bonds, overlaps & PDB labels for active instance
   };
 
   const STORAGE_KEY = "pdb_cp_atlas_manual_reviews_v1";
@@ -577,7 +579,287 @@
     renderPage();
   }
 
-  /* ==================== 2D + 3D Detail Modal ==================== */
+  /* ==================== 2D + 3D Detail Modal & Clickable Atom Inspector ==================== */
+
+  function expandResAtoms(resAtoms) {
+    const out = [null]; // 1-based index
+    if (!Array.isArray(resAtoms)) return out;
+    for (const grp of resAtoms) {
+      const [chain, res, seq, names] = grp;
+      for (const tok of names) {
+        const atIdx = tok.indexOf("@");
+        const name = atIdx >= 0 ? tok.slice(0, atIdx) : tok;
+        const occ = atIdx >= 0 ? Number(tok.slice(atIdx + 1)) : 1.0;
+        out.push({ chain, res, seq, name, occ });
+      }
+    }
+    return out;
+  }
+
+  function parseMolBlock(molBlock, resAtoms) {
+    if (!molBlock) return null;
+    const lines = molBlock.split(/\r?\n/);
+    if (lines.length < 5) return null;
+    const nat = parseInt(lines[3].slice(0, 3), 10);
+    const nbd = parseInt(lines[3].slice(3, 6), 10);
+    if (!Number.isFinite(nat) || nat <= 0) return null;
+
+    const labels = expandResAtoms(resAtoms);
+    const atoms = [null]; // 1-based
+    const adj = [null];
+    for (let i = 0; i < nat; i++) {
+      const ln = lines[4 + i] || "";
+      const x = parseFloat(ln.slice(0, 10));
+      const y = parseFloat(ln.slice(10, 20));
+      const z = parseFloat(ln.slice(20, 30));
+      const elem = ln.slice(31, 34).trim();
+      atoms.push({
+        serial: i + 1,
+        elem,
+        x,
+        y,
+        z,
+        charge: 0,
+        pdb: labels[i + 1] || null,
+      });
+      adj.push([]);
+    }
+
+    const bondMap = new Map();
+    for (let i = 0; i < nbd; i++) {
+      const ln = lines[4 + nat + i] || "";
+      const u = parseInt(ln.slice(0, 3), 10);
+      const v = parseInt(ln.slice(3, 6), 10);
+      const ord = parseInt(ln.slice(6, 9), 10) || 1;
+      if (u >= 1 && u <= nat && v >= 1 && v <= nat && u !== v) {
+        const au = atoms[u];
+        const av = atoms[v];
+        const d = Math.hypot(au.x - av.x, au.y - av.y, au.z - av.z);
+        adj[u].push({ to: v, order: ord, dist: d });
+        adj[v].push({ to: u, order: ord, dist: d });
+        bondMap.set(u < v ? `${u}-${v}` : `${v}-${u}`, { order: ord, dist: d });
+      }
+    }
+
+    // Parse formal charges from M  CHG lines
+    for (let i = 4 + nat + nbd; i < lines.length; i++) {
+      const ln = lines[i] || "";
+      if (ln.startsWith("M  CHG")) {
+        const parts = ln.slice(6).trim().split(/\s+/).map(Number);
+        const cnt = parts[0] || 0;
+        for (let k = 0; k < cnt; k++) {
+          const idx = parts[1 + 2 * k];
+          const chg = parts[2 + 2 * k];
+          if (idx >= 1 && idx <= nat && Number.isFinite(chg)) {
+            atoms[idx].charge = chg;
+          }
+        }
+      }
+    }
+
+    // Find close overlapping atom pairs (< 0.85 A)
+    const overlaps = [null];
+    for (let i = 1; i <= nat; i++) overlaps.push([]);
+    for (let i = 1; i <= nat; i++) {
+      const ai = atoms[i];
+      for (let j = i + 1; j <= nat; j++) {
+        const aj = atoms[j];
+        const dx = ai.x - aj.x;
+        const dy = ai.y - aj.y;
+        const dz = ai.z - aj.z;
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 < 0.85 * 0.85) {
+          const d = Math.sqrt(d2);
+          overlaps[i].push({ to: j, dist: d });
+          overlaps[j].push({ to: i, dist: d });
+        }
+      }
+    }
+
+    return { nat, atoms, adj, overlaps };
+  }
+
+  function formatAtomShort(atom) {
+    if (!atom) return "";
+    const chg = atom.charge > 0 ? `+${atom.charge > 1 ? atom.charge : ""}` : atom.charge < 0 ? `${atom.charge === -1 ? "-" : atom.charge}` : "";
+    if (atom.pdb) {
+      return `#${atom.serial} ${atom.elem}${chg} (${atom.pdb.res}${atom.pdb.seq}.${atom.pdb.name})`;
+    }
+    return `#${atom.serial} ${atom.elem}${chg}`;
+  }
+
+  function attach2DAtomHitTargets() {
+    const det = state.currentDetail;
+    const inst = det && det.instances[state.currentInstIdx];
+    const svgEl = $("modal-svg").querySelector("svg");
+    if (!svgEl || !det || !Array.isArray(det.a2d) || det.a2d.length < 2) return;
+
+    const oldLayer = svgEl.querySelector(".atom-hit-layer");
+    if (oldLayer) oldLayer.remove();
+
+    const ns = "http://www.w3.org/2000/svg";
+    const layer = document.createElementNS(ns, "g");
+    layer.setAttribute("class", "atom-hit-layer");
+
+    const n2d = Math.floor(det.a2d.length / 2);
+    const map2d = inst && Array.isArray(inst.map2d) && inst.map2d.length === n2d ? inst.map2d : null;
+    const pm = state.parsedMol;
+
+    for (let i = 0; i < n2d; i++) {
+      const cx = det.a2d[2 * i];
+      const cy = det.a2d[2 * i + 1];
+      const serial3d = map2d ? map2d[i] : i + 1;
+      const c = document.createElementNS(ns, "circle");
+      c.setAttribute("class", "atom-hit");
+      c.setAttribute("cx", String(cx));
+      c.setAttribute("cy", String(cy));
+      c.setAttribute("r", "8.5");
+      c.dataset.serial = String(serial3d);
+      c.dataset.a2d = String(i + 1);
+
+      const atomObj = pm && pm.atoms[serial3d];
+      const title = document.createElementNS(ns, "title");
+      title.textContent = atomObj ? formatAtomShort(atomObj) : `Atom #${serial3d}`;
+      c.appendChild(title);
+
+      c.addEventListener("click", (e) => {
+        e.stopPropagation();
+        selectAtom(serial3d);
+      });
+      layer.appendChild(c);
+    }
+    svgEl.appendChild(layer);
+    sync2DAtomHighlight();
+  }
+
+  function sync2DAtomHighlight() {
+    const svgEl = $("modal-svg").querySelector("svg");
+    if (!svgEl) return;
+    const sel = state.selectedAtomSerial;
+    const pm = state.parsedMol;
+    const nbrSet = new Set();
+    if (sel && pm && pm.adj[sel]) {
+      for (const e of pm.adj[sel]) nbrSet.add(e.to);
+    }
+    for (const c of svgEl.querySelectorAll(".atom-hit")) {
+      const s = Number(c.dataset.serial);
+      c.classList.toggle("selected", sel !== null && s === sel);
+      c.classList.toggle("neighbor", sel !== null && nbrSet.has(s));
+    }
+  }
+
+  function renderAtomInspector() {
+    const box = $("atom-inspector");
+    if (!box) return;
+    const sel = state.selectedAtomSerial;
+    const pm = state.parsedMol;
+    const det = state.currentDetail;
+    const inst = det && det.instances[state.currentInstIdx];
+
+    if (!sel || !pm || !pm.atoms[sel]) {
+      box.innerHTML = `<span class="atom-inspector-hint">Click any atom in the 2D graph or 3D viewer to inspect its PDB residue, coordinates, bond lengths &amp; overlaps.</span>`;
+      return;
+    }
+
+    const atom = pm.atoms[sel];
+    const chgStr = atom.charge > 0 ? `+${atom.charge > 1 ? atom.charge : ""}` : atom.charge < 0 ? `${atom.charge === -1 ? "-" : atom.charge}` : "";
+    const ringSet = new Set((inst && inst.ring_atoms) || []);
+    const inRing = ringSet.has(sel);
+    const ovList = pm.overlaps[sel] || [];
+    const nbrs = pm.adj[sel] || [];
+
+    const pdbTxt = atom.pdb
+      ? `Chain ${escapeHtml(atom.pdb.chain)} &middot; ${escapeHtml(atom.pdb.res)} ${escapeHtml(atom.pdb.seq)} &middot; Atom ${escapeHtml(atom.pdb.name)}${atom.pdb.occ < 0.995 ? ` &middot; occ ${atom.pdb.occ.toFixed(2)}` : ""}`
+      : `SDF Serial #${atom.serial}`;
+
+    const roleBadges = [
+      inRing
+        ? `<span class="badge badge-low">Macrocycle Ring</span>`
+        : `<span class="badge badge-neutral">Exocyclic / Sidechain</span>`,
+    ];
+    if (ovList.length > 0) {
+      roleBadges.push(`<span class="badge badge-warn">OVERLAP (${ovList.length})</span>`);
+    }
+
+    const bondOrderSym = { 1: "–", 2: "=", 3: "≡", 4: "≈" };
+    const nbrHtml = nbrs.length
+      ? nbrs
+          .map((e) => {
+            const na = pm.atoms[e.to];
+            const warn = e.dist > 2.25 || e.dist < 0.9;
+            const sym = bondOrderSym[e.order] || "–";
+            const lbl = na && na.pdb ? `${na.pdb.res}${na.pdb.seq}.${na.pdb.name}` : na ? na.elem : "";
+            return `<button class="atom-nbr-chip ${warn ? "bond-warn" : ""}" data-jump-atom="${e.to}" type="button" title="Click to jump to atom #${e.to}">${sym} #${e.to} ${escapeHtml(lbl)} <b>${e.dist.toFixed(2)}Å</b></button>`;
+          })
+          .join("")
+      : `<span class="atom-inspector-hint">Unbonded (isolated atom)</span>`;
+
+    const ovHtml = ovList.length
+      ? `<div class="atom-nbrs-row"><span class="atom-nbr-label">Close &lt;0.85Å:</span>${ovList
+          .map((o) => {
+            const oa = pm.atoms[o.to];
+            const lbl = oa && oa.pdb ? `${oa.pdb.res}${oa.pdb.seq}.${oa.pdb.name}` : oa ? oa.elem : "";
+            return `<button class="atom-nbr-chip ov-warn" data-jump-atom="${o.to}" type="button">#${o.to} ${escapeHtml(lbl)} <b>${o.dist.toFixed(2)}Å</b></button>`;
+          })
+          .join("")}</div>`
+      : "";
+
+    box.innerHTML = `
+      <div class="atom-insp-top">
+        <div class="atom-insp-title">
+          <span class="atom-serial-badge">#${atom.serial} ${escapeHtml(atom.elem)}${escapeHtml(chgStr)}</span>
+          <span class="atom-pdb-label">${pdbTxt}</span>
+          ${roleBadges.join("")}
+          <span class="atom-coords">(${atom.x.toFixed(2)}, ${atom.y.toFixed(2)}, ${atom.z.toFixed(2)}) &Aring;</span>
+        </div>
+        <div class="atom-insp-actions">
+          <button id="btn-atom-center" class="btn-mini" type="button" title="Zoom 3D viewer near this atom">Zoom</button>
+          <button id="btn-atom-clear" class="btn-mini" type="button" title="Clear atom selection">&times; Clear</button>
+        </div>
+      </div>
+      <div class="atom-nbrs-row">
+        <span class="atom-nbr-label">Bonded (${nbrs.length}):</span>
+        ${nbrHtml}
+      </div>
+      ${ovHtml}
+    `;
+
+    for (const b of box.querySelectorAll("[data-jump-atom]")) {
+      b.addEventListener("click", () => selectAtom(Number(b.dataset.jumpAtom), true));
+    }
+    const cBtn = $("btn-atom-center");
+    if (cBtn) {
+      cBtn.addEventListener("click", () => {
+        if (state.viewer && state.selectedAtomSerial) {
+          state.viewer.zoomTo({ serial: state.selectedAtomSerial }, 260);
+          state.viewer.render();
+        }
+      });
+    }
+    const clrBtn = $("btn-atom-clear");
+    if (clrBtn) {
+      clrBtn.addEventListener("click", () => clearAtomSelection());
+    }
+  }
+
+  function clearAtomSelection() {
+    state.selectedAtomSerial = null;
+    sync2DAtomHighlight();
+    renderAtomInspector();
+    if (state.viewer) apply3DStyle();
+  }
+
+  function selectAtom(serial3d, forceSelect = false) {
+    if (!serial3d || !state.parsedMol || !state.parsedMol.atoms[serial3d]) return;
+    if (!forceSelect && state.selectedAtomSerial === serial3d) {
+      clearAtomSelection();
+      return;
+    }
+    state.selectedAtomSerial = serial3d;
+    sync2DAtomHighlight();
+    renderAtomInspector();
+    if (state.viewer) apply3DStyle();
+  }
 
   function apply3DStyle() {
     if (!state.viewer) return;
@@ -586,6 +868,7 @@
     const ringAtoms = (inst && inst.ring_atoms) || [];
     const overlapAtoms = (inst && inst.overlap_atoms) || [];
 
+    state.viewer.removeAllLabels();
     state.viewer.setStyle({}, {});
     const useRingHighlight = state.highlightRing3D && ringAtoms.length > 0;
 
@@ -646,6 +929,26 @@
       );
     }
 
+    // Highlight clicked/selected atom with bright cyan halo + floating 3D label
+    if (state.selectedAtomSerial && state.parsedMol && state.parsedMol.atoms[state.selectedAtomSerial]) {
+      const a = state.parsedMol.atoms[state.selectedAtomSerial];
+      state.viewer.addStyle(
+        { serial: state.selectedAtomSerial },
+        { sphere: { radius: 0.48, color: "#06b6d4", opacity: 0.85 } }
+      );
+      const lblTxt = a.pdb ? `#${a.serial} ${a.pdb.res}${a.pdb.seq}.${a.pdb.name}` : `#${a.serial} ${a.elem}`;
+      state.viewer.addLabel(lblTxt, {
+        position: { x: a.x, y: a.y, z: a.z },
+        backgroundColor: "#0f172a",
+        backgroundOpacity: 0.88,
+        borderColor: "#06b6d4",
+        borderThickness: 1.5,
+        fontColor: "#67e8f9",
+        fontSize: 12,
+        inFront: true,
+      });
+    }
+
     state.viewer.render();
   }
 
@@ -662,6 +965,10 @@
     if (!det || !det.instances[idx]) return;
     state.currentInstIdx = idx;
     const inst = det.instances[idx];
+    state.selectedAtomSerial = null;
+    state.parsedMol = parseMolBlock(inst.mol_block, inst.res_atoms);
+    attach2DAtomHitTargets();
+    renderAtomInspector();
 
     const vEl = $("viewer-3d");
     if (!state.viewer) {
@@ -671,6 +978,11 @@
 
     if (inst.mol_block) {
       state.viewer.addModel(inst.mol_block, "sdf");
+      state.viewer.setClickable({}, true, (atom) => {
+        if (!atom) return;
+        const ser = Number(atom.serial) || (Number(atom.index) + 1);
+        if (ser >= 1) selectAtom(ser);
+      });
       apply3DStyle();
       state.viewer.zoomTo();
       state.viewer.render();
@@ -870,7 +1182,12 @@
   function closeDetailModal() {
     $("detail-modal").classList.add("hidden");
     document.body.style.overflow = "";
-    if (state.viewer) state.viewer.spin(false);
+    state.selectedAtomSerial = null;
+    state.parsedMol = null;
+    if (state.viewer) {
+      state.viewer.removeAllLabels();
+      state.viewer.spin(false);
+    }
     state.spinning = false;
     $("btn-spin").classList.remove("active");
   }

@@ -132,6 +132,7 @@ class AtomRec:
     z: float
     bfactor: float
     occ: float = 1.0
+    auth_seq: str = ""
 
 
 @dataclass
@@ -1284,6 +1285,7 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
                             z=z,
                             bfactor=bf,
                             occ=occ,
+                            auth_seq=r["auth_seq"],
                         )
                     )
                     r_indices.append(idx)
@@ -1296,11 +1298,54 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
                 res_atom_indices.append(r_indices)
                 res_meta_list.append(r)
 
-                # Intra-residue bonds from CCD
+                # Intra-residue bonds from CCD, with a geometric sanity guard that rejects
+                # impossible diagonal chord errors in wwPDB CCD definitions (e.g. A1IK5 in 9GH1,
+                # where wwPDB erroneously added a 2.391 A CAY-SBI chord across a 5-membered
+                # benzothiazole ring and mis-assigned SBI as S+).
                 if ccd and ccd["bonds"]:
+                    raw_ccd_bonds = []
                     for a1_name, a2_name, order, arom in ccd["bonds"]:
                         if a1_name in local_map and a2_name in local_map:
-                            _add_bond(local_map[a1_name], local_map[a2_name], order, arom, inter_res=False)
+                            u_i, v_i = local_map[a1_name], local_map[a2_name]
+                            au, av = atoms[u_i], atoms[v_i]
+                            d_uv = math.dist((au.x, au.y, au.z), (av.x, av.y, av.z))
+                            raw_ccd_bonds.append((a1_name, a2_name, u_i, v_i, order, arom, d_uv))
+
+                    # Build graph of physically normal bonds (<=2.15 A) to detect impossible >2.25 A ring chords
+                    g_loc = nx.Graph()
+                    for _, _, u_i, v_i, _, _, d_uv in raw_ccd_bonds:
+                        if d_uv <= 2.15:
+                            g_loc.add_edge(u_i, v_i)
+
+                    dropped_chord_atoms: set[int] = set()
+                    for a1_name, a2_name, u_i, v_i, order, arom, d_uv in raw_ccd_bonds:
+                        au, av = atoms[u_i], atoms[v_i]
+                        is_nonmetal = (au.element in COV_RADIUS and av.element in COV_RADIUS)
+                        if (
+                            is_nonmetal
+                            and {au.element, av.element} != {"S", "S"}
+                            and d_uv > 2.25
+                            and u_i in g_loc
+                            and v_i in g_loc
+                            and nx.has_path(g_loc, u_i, v_i)
+                            and nx.shortest_path_length(g_loc, u_i, v_i) <= 3
+                        ):
+                            dropped_chord_atoms.add(u_i)
+                            dropped_chord_atoms.add(v_i)
+                            continue
+                        # Restore IUPAC / 3D-planar Kekule bond orders on A1IK5 after dropping its bogus CAY-SBI chord
+                        if cid == "A1IK5":
+                            pair_names = {a1_name, a2_name}
+                            if pair_names in ({"CAY", "CBJ"}, {"CBB", "CBC"}, {"CBH", "NBG"}):
+                                order = 2
+                            elif pair_names == {"CBC", "CBJ"}:
+                                order = 1
+                        _add_bond(u_i, v_i, order, arom, inter_res=False)
+
+                    # Neutralize trivalent S+ charge artifact if its bogus chord bond was removed
+                    for da in dropped_chord_atoms:
+                        if atoms[da].element == "S" and atoms[da].charge == 1:
+                            atoms[da].charge = 0
                 else:
                     # Fallback: 3D distance bonds within unknown/unindexed residue
                     n_loc = len(r_indices)
@@ -1311,6 +1356,14 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
                             d = math.dist((ai.x, ai.y, ai.z), (aj.x, aj.y, aj.z))
                             if _is_covalent_pair(ai.element, aj.element, d, strict=False):
                                 _add_bond(ai.idx, aj.idx, 1, False, inter_res=False)
+
+        # Track current bond order sum per atom to reject impossible valence artifacts
+        # both in sequential polymer fallback (e.g. 1NIL C=[O+]-N) and _struct_conn (e.g. 5TGH).
+        val_sum = [0] * len(atoms)
+        for bu, bv, order, _ in bonds:
+            ov = order if order <= 4 else 1
+            val_sum[bu] += ov
+            val_sum[bv] += ov
 
         # Sequential polymer bonds inside each polymer/branched subchain
         offset = 0
@@ -1323,33 +1376,45 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
                     r1 = res_meta_list[offset + k]
                     r2 = res_meta_list[offset + k + 1]
                     # Check standard C -> N peptide bond first.
-                    # Allow up to 2.90 A when sequence numbers are strictly consecutive and C-term OXT is absent
-                    # (handles badly refined peptide bonds in older crystal structures like 1XQ7/3BO7 Cyclosporin A).
+                    # Allow 0.85..2.90 A when sequence numbers are strictly consecutive and C-term OXT is absent
+                    # (handles short bonds in averaged NMR / tight X-ray like 1NIL/2BR8 H and stretched bonds in 1XQ7/3BO7).
                     c_idx = atom_lookup.get((r1["asym_id"], r1["seq_key"], "C"))
                     n_idx = atom_lookup.get((r2["asym_id"], r2["seq_key"], "N"))
                     has_oxt = (r1["asym_id"], r1["seq_key"], "OXT") in atom_lookup
                     is_consec = (r2["seq_num"] == r1["seq_num"] + 1)
                     max_cn = 2.90 if (is_consec and not has_oxt) else 2.00
+                    min_cn = 0.85 if (is_consec and not has_oxt) else 1.05
                     bonded_seq = False
                     if c_idx is not None and n_idx is not None:
                         ac, an = atoms[c_idx], atoms[n_idx]
-                        if 1.05 <= math.dist((ac.x, ac.y, ac.z), (an.x, an.y, an.z)) <= max_cn:
-                            _add_bond(c_idx, n_idx, 1, False, inter_res=True)
+                        if min_cn <= math.dist((ac.x, ac.y, ac.z), (an.x, an.y, an.z)) <= max_cn:
+                            if (min(c_idx, n_idx), max(c_idx, n_idx)) not in bond_set:
+                                _add_bond(c_idx, n_idx, 1, False, inter_res=True)
+                                val_sum[c_idx] += 1
+                                val_sum[n_idx] += 1
                             bonded_seq = True
                     if not bonded_seq:
                         # Handle depsipeptides (C-O), beta-peptides, non-standard backbone names
+                        # with valence checking so carbonyl O (=O, val 2) never bonds to N.
                         best_pair = None
                         best_d = 999.0
                         for u in idx1_list:
                             au = atoms[u]
+                            if val_sum[u] + 1 > MAX_VALENCE.get(au.element, 4):
+                                continue
                             for v in idx2_list:
                                 av = atoms[v]
+                                if val_sum[v] + 1 > MAX_VALENCE.get(av.element, 4):
+                                    continue
                                 d = math.dist((au.x, au.y, au.z), (av.x, av.y, av.z))
                                 if d < best_d and _is_covalent_pair(au.element, av.element, d, strict=False):
                                     best_d = d
                                     best_pair = (u, v)
                         if best_pair is not None:
-                            _add_bond(best_pair[0], best_pair[1], 1, False, inter_res=True)
+                            if (min(best_pair[0], best_pair[1]), max(best_pair[0], best_pair[1])) not in bond_set:
+                                _add_bond(best_pair[0], best_pair[1], 1, False, inter_res=True)
+                                val_sum[best_pair[0]] += 1
+                                val_sum[best_pair[1]] += 1
             offset += n_r
 
         # Explicit _struct_conn bonds within component
@@ -1371,13 +1436,6 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
                 return idx
             return atom_lookup_auth.get((auth_a, auth_s, atom_name))
 
-        # Track current bond order sum per atom to reject impossible clash _struct_conn artifacts (e.g. 5TGH)
-        val_sum = [0] * len(atoms)
-        for bu, bv, order, _ in bonds:
-            ov = order if order <= 4 else 1
-            val_sum[bu] += ov
-            val_sum[bv] += ov
-
         for c in intra_small_conns:
             if c["a1"] not in comp_set or c["a2"] not in comp_set:
                 continue
@@ -1389,7 +1447,7 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
             if u is not None and v is not None and u != v:
                 au, av = atoms[u], atoms[v]
                 d_uv = math.dist((au.x, au.y, au.z), (av.x, av.y, av.z))
-                if d_uv < 1.10 or d_uv > 3.20:
+                if d_uv < 0.85 or d_uv > 3.20:
                     valid_bond = False
                 elif (min(u, v), max(u, v)) not in bond_set:
                     if val_sum[u] + 1 > MAX_VALENCE.get(au.element, 4) or val_sum[v] + 1 > MAX_VALENCE.get(av.element, 4):
@@ -1486,6 +1544,88 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
         if max_ring_quick < 7 and not has_gapped_cyclic_annot:
             continue
 
+        # Multi-fragment cleanup: when a cyclic peptide component contains extra disconnected
+        # fragments that do NOT contain a macrocycle ring (e.g. a detached linear tail across a
+        # crystal break, a detached sugar on a disordered sidechain, or a misplaced NH2 cap),
+        # drop those non-macrocycle fragments so the intact cyclic peptide is preserved cleanly.
+        trimmed_frags = 0
+        if nx.number_connected_components(g_quick) > 1 and max_ring_quick >= 9:
+            ring_nodes_ge9: set[int] = set()
+            for c in mcb_quick:
+                if len(c) >= 9:
+                    ring_nodes_ge9.update(c)
+            if ring_nodes_ge9:
+                kept_nodes: set[int] = set()
+                n_ccs = 0
+                for cc in nx.connected_components(g_quick):
+                    n_ccs += 1
+                    if cc & ring_nodes_ge9:
+                        kept_nodes.update(cc)
+                if kept_nodes and len(kept_nodes) < len(atoms):
+                    trimmed_frags = n_ccs - sum(1 for cc in nx.connected_components(g_quick) if cc & ring_nodes_ge9)
+                    old_to_new: dict[int, int] = {}
+                    new_atoms: list[AtomRec] = []
+                    kept_res_keys: set[tuple[str, str, int, str]] = set()
+                    for old_idx in sorted(kept_nodes):
+                        new_idx = len(new_atoms)
+                        old_to_new[old_idx] = new_idx
+                        a_old = atoms[old_idx]
+                        new_atoms.append(
+                            AtomRec(
+                                idx=new_idx,
+                                asym_id=a_old.asym_id,
+                                auth_asym_id=a_old.auth_asym_id,
+                                seq_key=a_old.seq_key,
+                                seq_num=a_old.seq_num,
+                                comp_id=a_old.comp_id,
+                                atom_name=a_old.atom_name,
+                                element=a_old.element,
+                                charge=a_old.charge,
+                                x=a_old.x,
+                                y=a_old.y,
+                                z=a_old.z,
+                                bfactor=a_old.bfactor,
+                                occ=a_old.occ,
+                                auth_seq=a_old.auth_seq,
+                            )
+                        )
+                        kept_res_keys.add((a_old.asym_id, a_old.seq_key, a_old.seq_num, a_old.comp_id))
+                    new_bonds = [
+                        (old_to_new[u], old_to_new[v], order, arom)
+                        for u, v, order, arom in bonds
+                        if u in old_to_new and v in old_to_new
+                    ]
+                    new_inter = {old_to_new[i] for i in inter_res_atoms if i in old_to_new}
+                    new_sc_list: list[SubchainInfo] = []
+                    for sc in sc_list:
+                        kept_res = [
+                            r for r in sc.residues
+                            if (r["asym_id"], r["seq_key"], r["seq_num"], r["comp_id"]) in kept_res_keys
+                        ]
+                        if kept_res:
+                            new_sc_list.append(
+                                SubchainInfo(
+                                    asym_id=sc.asym_id,
+                                    auth_asym_id=sc.auth_asym_id,
+                                    entity_id=sc.entity_id,
+                                    entity_type=sc.entity_type,
+                                    poly_type=sc.poly_type,
+                                    entity_desc=sc.entity_desc,
+                                    residues=kept_res,
+                                    n_heavy=sum(len(r["atoms"]) for r in kept_res),
+                                    is_peptide_chain=sc.is_peptide_chain,
+                                    is_nucleic_chain=sc.is_nucleic_chain,
+                                    has_macro_ccd=sc.has_macro_ccd,
+                                    has_unknown_ccd=sc.has_unknown_ccd,
+                                    n_peptide_res=sc.n_peptide_res,
+                                )
+                            )
+                    atoms = new_atoms
+                    bonds = new_bonds
+                    inter_res_atoms = new_inter
+                    if new_sc_list:
+                        sc_list = new_sc_list
+
         # Build RDKit 3D Mol & classify
         mol, sanitized = _build_rdkit_mol(atoms, bonds, inter_res_atoms)
         if mol is None:
@@ -1530,6 +1670,10 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
         mean_occ = round(float(np.mean([a.occ for a in atoms])), 3)
         auth_chains = sorted({a.auth_asym_id for a in atoms})
         entity_descs = list(dict.fromkeys(sc.entity_desc for sc in sc_list if sc.entity_desc))
+        atom_labels = [
+            f"{a.auth_asym_id}:{a.comp_id}:{a.auth_seq}:{a.atom_name}:{a.occ:.2f}"
+            for a in atoms
+        ]
 
         record = {
             **meta,
@@ -1541,6 +1685,8 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
             "has_protein_receptor": has_receptor,
             "mean_bfactor": mean_bfactor,
             "mean_occupancy": mean_occ,
+            "trimmed_non_ring_fragments": trimmed_frags,
+            "atom_labels": atom_labels,
             **clf,
         }
         results.append(record)

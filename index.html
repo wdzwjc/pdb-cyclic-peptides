@@ -358,7 +358,7 @@
         <div class="modal-col-left">
           <div class="panel">
             <div class="panel-header">
-              <span>2D Molecular Graph</span>
+              <span>2D Molecular Graph <small class="panel-hint">(click any atom)</small></span>
               <div class="panel-actions">
                 <button id="btn-modal-bold-2d" class="btn-mini" type="button">Bold Ring Highlight</button>
               </div>
@@ -427,6 +427,9 @@
             </div>
             <div id="viewer-3d" class="viewer-3d"></div>
             <div id="viewer-caption" class="viewer-caption"></div>
+            <div id="atom-inspector" class="atom-inspector">
+              <span class="atom-inspector-hint">Click any atom in the 2D graph or 3D viewer to inspect its PDB residue, coordinates, bond lengths &amp; overlaps.</span>
+            </div>
           </div>
 
           <div class="panel">

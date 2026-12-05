@@ -763,6 +763,125 @@ input:focus, select:focus { outline: none; border-color: var(--blue); }
   gap: 8px;
 }
 
+/* Clickable 2D SVG atoms & synchronized Atom Inspector */
+.panel-hint {
+  font-weight: 400;
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  margin-left: 4px;
+}
+#modal-svg svg .atom-hit {
+  fill: transparent;
+  stroke: transparent;
+  stroke-width: 1.8;
+  cursor: pointer;
+  transition: fill 0.12s ease, stroke 0.12s ease;
+}
+#modal-svg svg .atom-hit:hover {
+  fill: rgba(6, 182, 212, 0.22);
+  stroke: #06b6d4;
+}
+#modal-svg svg .atom-hit.neighbor {
+  fill: rgba(245, 158, 11, 0.18);
+  stroke: #f59e0b;
+  stroke-width: 1.6;
+}
+#modal-svg svg .atom-hit.selected {
+  fill: rgba(6, 182, 212, 0.34);
+  stroke: #06b6d4;
+  stroke-width: 2.8;
+}
+.atom-inspector {
+  padding: 9px 12px;
+  border-top: 1px solid var(--border);
+  background: rgba(15, 23, 42, 0.85);
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+.atom-inspector-hint {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+.atom-insp-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.atom-insp-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.atom-serial-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: rgba(6, 182, 212, 0.2);
+  color: #67e8f9;
+  border: 1px solid rgba(6, 182, 212, 0.45);
+  border-radius: 5px;
+  padding: 1px 7px;
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 700;
+  font-size: 0.76rem;
+}
+.atom-pdb-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.76rem;
+  color: #e2e8f0;
+  font-weight: 600;
+}
+.atom-coords {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+.atom-insp-actions {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+.atom-nbrs-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 4px;
+}
+.atom-nbr-label {
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  margin-right: 2px;
+}
+.atom-nbr-chip {
+  background: #0b1120;
+  color: #cbd5e1;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 2px 7px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.71rem;
+  cursor: pointer;
+}
+.atom-nbr-chip:hover {
+  border-color: #06b6d4;
+  color: #67e8f9;
+}
+.atom-nbr-chip.bond-warn {
+  border-color: rgba(239, 68, 68, 0.65);
+  background: rgba(239, 68, 68, 0.14);
+  color: #fca5a5;
+}
+.atom-nbr-chip.ov-warn {
+  border-color: rgba(239, 68, 68, 0.8);
+  background: rgba(239, 68, 68, 0.2);
+  color: #fecaca;
+}
+
 .pdb-table-wrap { max-height: 260px; overflow-y: auto; }
 .pdb-table { width: 100%; border-collapse: collapse; font-size: 0.77rem; }
 .pdb-table th, .pdb-table td { padding: 7px 9px; border-bottom: 1px solid var(--border); text-align: left; }
