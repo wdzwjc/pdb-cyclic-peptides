@@ -151,6 +151,8 @@ class SubchainInfo:
     has_macro_ccd: bool = False
     has_unknown_ccd: bool = False
     n_peptide_res: int = 0
+    alt_set: set[str] = field(default_factory=set)
+    has_shared_alt: bool = True
 
 
 def _extract_pdb_metadata(block: gemmi.cif.Block, pdb_id: str) -> dict[str, Any]:
@@ -264,8 +266,66 @@ def _parse_entities_and_conns(block: gemmi.cif.Block):
     return entity_type, entity_desc, poly_type, asym_to_entity, struct_conns
 
 
-def _select_primary_atoms(res: gemmi.Residue) -> list[gemmi.Atom]:
-    """Select one primary conformer per heavy atom name in a residue."""
+def _choose_subchain_primary_altloc(sc: gemmi.ResidueSpan) -> str:
+    """Choose a single consistent primary non-empty altloc across an entire subchain
+    so we never mix altloc 'A' on one half of a chain with antiparallel altloc 'B' on the other.
+    """
+    alt_occ_sum: dict[str, float] = {}
+    alt_counts: dict[str, int] = {}
+    for res in sc:
+        for atom in res:
+            if atom.element.is_hydrogen:
+                continue
+            alt = atom.altloc if atom.altloc not in ("\x00", " ") else ""
+            if alt:
+                alt_occ_sum[alt] = alt_occ_sum.get(alt, 0.0) + float(atom.occ)
+                alt_counts[alt] = alt_counts.get(alt, 0) + 1
+    if not alt_occ_sum:
+        return ""
+    # Prefer highest total occupancy across the whole subchain; tie-break alphabetically ('A' before 'B')
+    return min(alt_occ_sum.keys(), key=lambda a: (-round(alt_occ_sum[a], 2), -alt_counts[a], a))
+
+
+def _deduplicate_microheterogeneity(sc: gemmi.ResidueSpan, primary_alt: str) -> list[gemmi.Residue]:
+    """When multiple residues share the same label_seq (microheterogeneity, e.g. TYR/TRP at seq 11
+    or N2C/NCY in echinomycin), keep only one primary residue per label_seq.
+    """
+    out: list[gemmi.Residue] = []
+    by_seq: dict[int, list[gemmi.Residue]] = {}
+    seq_order: list[int | None] = []
+    none_res: list[gemmi.Residue] = []
+    for res in sc:
+        if res.label_seq is None:
+            none_res.append(res)
+            seq_order.append(None)
+        else:
+            if res.label_seq not in by_seq:
+                by_seq[res.label_seq] = []
+                seq_order.append(res.label_seq)
+            by_seq[res.label_seq].append(res)
+
+    def _res_score(r: gemmi.Residue) -> tuple:
+        alts = {a.altloc if a.altloc not in ("\x00", " ") else "" for a in r if not a.element.is_hydrogen}
+        matches_primary = 0 if (primary_alt and primary_alt in alts) or ("" in alts) else 1
+        occ_sum = sum(float(a.occ) for a in r if not a.element.is_hydrogen)
+        min_alt = min(alts) if alts else ""
+        return (matches_primary, -round(occ_sum, 3), min_alt)
+
+    none_iter = iter(none_res)
+    for key in seq_order:
+        if key is None:
+            out.append(next(none_iter))
+        else:
+            cands = by_seq[key]
+            if len(cands) == 1:
+                out.append(cands[0])
+            else:
+                out.append(min(cands, key=_res_score))
+    return out
+
+
+def _select_primary_atoms(res: gemmi.Residue, primary_alt: str = "") -> list[gemmi.Atom]:
+    """Select one primary conformer per heavy atom name using the chain-consistent primary_alt."""
     best: dict[str, gemmi.Atom] = {}
     for atom in res:
         if atom.element.is_hydrogen:
@@ -277,20 +337,16 @@ def _select_primary_atoms(res: gemmi.Residue) -> list[gemmi.Atom]:
         prev = best[name]
         alt_new = atom.altloc if atom.altloc not in ("\x00", " ") else ""
         alt_old = prev.altloc if prev.altloc not in ("\x00", " ") else ""
-        # Prefer empty altloc, else higher occupancy, else earlier letter
-        if alt_old == "" and alt_new != "":
-            continue
-        if alt_new == "" and alt_old != "":
-            best[name] = atom
-        elif atom.occ > prev.occ + 1e-4:
-            best[name] = atom
-        elif abs(atom.occ - prev.occ) <= 1e-4 and alt_new < alt_old:
+        # Priority: empty altloc > matches chain primary_alt > higher occupancy > earlier letter
+        rank_new = (0 if alt_new == "" else (1 if primary_alt and alt_new == primary_alt else 2), -round(atom.occ, 3), alt_new)
+        rank_old = (0 if alt_old == "" else (1 if primary_alt and alt_old == primary_alt else 2), -round(prev.occ, 3), alt_old)
+        if rank_new < rank_old:
             best[name] = atom
     return list(best.values())
 
 
 def _is_covalent_pair(el1: str, el2: str, dist: float, strict: bool = True) -> bool:
-    if dist < 0.75:
+    if dist < 1.10:
         return False
     pair = tuple(sorted((el1, el2)))
     if pair == ("S", "S"):
@@ -772,7 +828,7 @@ def _classify_component(
                 confidence = "low"
                 reason = "unusual_polypeptide_cycle"
         elif has_gapped_cyclic_annot and (has_peptide_poly or n_peptide_residues >= 2):
-            confidence = "low"
+            confidence = "review"
             reason = "gapped_annotated_cp"
 
     if confidence is None:
@@ -811,6 +867,25 @@ def _classify_component(
     iso_smi, conn_smi, inchikey = _canonicalize_2d(mol, sanitized)
     if not iso_smi:
         return None
+
+    # Quality guard: demote disconnected graphs or structures with severe atom overlaps (<0.85 A)
+    # into the separate 'review' (Manually Examined / Incomplete) tier so High & Low tiers stay spotless.
+    has_disconnected = "." in iso_smi
+    has_atom_overlap = False
+    if len(atoms) >= 2:
+        pts = np.array([(a.x, a.y, a.z) for a in atoms], dtype=np.float32)
+        diff_ov = pts[:, None, :] - pts[None, :, :]
+        d2_ov = np.sum(diff_ov * diff_ov, axis=-1)
+        np.fill_diagonal(d2_ov, 999.0)
+        if int(np.sum(d2_ov < 0.85 * 0.85)) >= 2:
+            has_atom_overlap = True
+
+    if confidence != "review" and (has_disconnected or has_atom_overlap):
+        confidence = "review"
+        if has_atom_overlap:
+            reason = "overlapping_atoms_review"
+        else:
+            reason = "disconnected_fragments_review"
 
     # Molecular weight
     try:
@@ -906,13 +981,24 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
             has_macro_ccd = False
             has_unknown_ccd = False
 
-            for idx_r, res in enumerate(sc):
+            primary_alt = _choose_subchain_primary_altloc(sc)
+            dedup_residues = _deduplicate_microheterogeneity(sc, primary_alt)
+            sc_alt_set: set[str] = set()
+            sc_has_shared_alt = False
+
+            for idx_r, res in enumerate(dedup_residues):
                 cid = res.name.strip().upper()
                 if cid in WATER_IDS:
                     continue
-                prim_atoms = _select_primary_atoms(res)
+                prim_atoms = _select_primary_atoms(res, primary_alt)
                 if not prim_atoms:
                     continue
+                for at in prim_atoms:
+                    alt_c = at.altloc if at.altloc not in ("\x00", " ") else ""
+                    if alt_c == "":
+                        sc_has_shared_alt = True
+                    else:
+                        sc_alt_set.add(alt_c)
                 n_heavy += len(prim_atoms)
                 ccd = ccd_index.get(cid)
                 if ccd is not None:
@@ -944,6 +1030,10 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
                 )
 
             if n_heavy == 0:
+                continue
+
+            # Skip CA-only / UNK-only backbone trace polymers (e.g. Photosystem I UNK traces)
+            if etype == "polymer" and len(residues_data) >= 4 and (n_heavy / len(residues_data)) < 2.5:
                 continue
 
             # Track large protein chains (>=50 residues) for bound/unbound annotation
@@ -981,6 +1071,8 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
                 has_macro_ccd=has_macro_ccd,
                 has_unknown_ccd=has_unknown_ccd,
                 n_peptide_res=n_pep_res,
+                alt_set=sc_alt_set,
+                has_shared_alt=sc_has_shared_alt,
             )
             subchains_by_id[asym_id] = info
 
@@ -1037,13 +1129,26 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
                 sc2 = subchains_by_id[aid2]
                 if sc2.n_heavy < 2:
                     continue
+                # Never merge disjoint pure altloc conformations (e.g. altloc 'A' chain vs altloc 'B' chain)
+                if (
+                    not sc1.has_shared_alt
+                    and not sc2.has_shared_alt
+                    and sc1.alt_set
+                    and sc2.alt_set
+                    and not (sc1.alt_set & sc2.alt_set)
+                ):
+                    continue
                 # Fast bounding box check (+2.5 A margin)
                 if np.any(sc1.bbox_max + 2.5 < sc2.bbox_min) or np.any(sc2.bbox_max + 2.5 < sc1.bbox_min):
                     continue
                 # Exact atom-pair check
                 diff = sc1.coords[:, None, :] - sc2.coords[None, :, :]
                 d2 = np.sum(diff * diff, axis=-1)
-                if float(d2.min()) <= 2.35 * 2.35:
+                min_d2 = float(d2.min())
+                if min_d2 <= 2.35 * 2.35:
+                    # Reject superimposed partial-occupancy chains (atoms overlapping <0.95 A or >=2 pairs <1.15 A)
+                    if min_d2 < 0.95 * 0.95 or int(np.sum(d2 < 1.15 * 1.15)) >= 2:
+                        continue
                     # Verify element-aware strict covalent threshold
                     linked = False
                     a1_list = [a for r in sc1.residues for a in r["atoms"]]
@@ -1159,13 +1264,18 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
                     idx2_list = res_atom_indices[offset + k + 1]
                     r1 = res_meta_list[offset + k]
                     r2 = res_meta_list[offset + k + 1]
-                    # Check standard C -> N peptide bond first
+                    # Check standard C -> N peptide bond first.
+                    # Allow up to 2.90 A when sequence numbers are strictly consecutive and C-term OXT is absent
+                    # (handles badly refined peptide bonds in older crystal structures like 1XQ7/3BO7 Cyclosporin A).
                     c_idx = atom_lookup.get((r1["asym_id"], r1["seq_key"], "C"))
                     n_idx = atom_lookup.get((r2["asym_id"], r2["seq_key"], "N"))
+                    has_oxt = (r1["asym_id"], r1["seq_key"], "OXT") in atom_lookup
+                    is_consec = (r2["seq_num"] == r1["seq_num"] + 1)
+                    max_cn = 2.90 if (is_consec and not has_oxt) else 2.00
                     bonded_seq = False
                     if c_idx is not None and n_idx is not None:
                         ac, an = atoms[c_idx], atoms[n_idx]
-                        if 0.85 <= math.dist((ac.x, ac.y, ac.z), (an.x, an.y, an.z)) <= 2.0:
+                        if 1.05 <= math.dist((ac.x, ac.y, ac.z), (an.x, an.y, an.z)) <= max_cn:
                             _add_bond(c_idx, n_idx, 1, False, inter_res=True)
                             bonded_seq = True
                     if not bonded_seq:
@@ -1203,35 +1313,65 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
                 return idx
             return atom_lookup_auth.get((auth_a, auth_s, atom_name))
 
+        # Track current bond order sum per atom to reject impossible clash _struct_conn artifacts (e.g. 5TGH)
+        val_sum = [0] * len(atoms)
+        for bu, bv, order, _ in bonds:
+            ov = order if order <= 4 else 1
+            val_sum[bu] += ov
+            val_sum[bv] += ov
+
         for c in intra_small_conns:
             if c["a1"] not in comp_set or c["a2"] not in comp_set:
                 continue
             u = _lookup_atom(c["a1"], c["s1"], c["at1"], c["auth_a1"], c["auth_s1"])
             v = _lookup_atom(c["a2"], c["s2"], c["at2"], c["auth_a2"], c["auth_s2"])
+
+            # Validate bond distance & valence when both atoms are resolved
+            valid_bond = True
+            if u is not None and v is not None and u != v:
+                au, av = atoms[u], atoms[v]
+                d_uv = math.dist((au.x, au.y, au.z), (av.x, av.y, av.z))
+                if d_uv < 1.10 or d_uv > 3.20:
+                    valid_bond = False
+                elif (min(u, v), max(u, v)) not in bond_set:
+                    if val_sum[u] + 1 > MAX_VALENCE.get(au.element, 4) or val_sum[v] + 1 > MAX_VALENCE.get(av.element, 4):
+                        valid_bond = False
+
+            if not valid_bond:
+                continue
+
             if c["type"] == "disulf":
                 has_explicit_disulf = True
-            # Check if this explicit _struct_conn represents a non-adjacent intra-chain cyclization
+            # Detect genuine intra-chain cyclization annotations (excluding skipped-number linear C->N bonds
+            # like 7BBP/5CGG/5LVS and bogus CA-CA traces like 2PPS).
             if c["a1"] == c["a2"] and c["s1"] and c["s2"]:
                 try:
-                    if abs(int(c["s1"]) - int(c["s2"])) >= 2:
+                    i1, i2 = int(c["s1"]), int(c["s2"])
+                    span = abs(i1 - i2)
+                    at1, at2 = c["at1"].upper(), c["at2"].upper()
+                    if c["type"] == "disulf" and span >= 2:
                         has_gapped_cyclic_annot = True
-                        if {c["at1"], c["at2"]} == {"N", "C"}:
-                            has_explicit_head_to_tail = True
+                    elif c["type"] == "covale" and span >= 3 and not (at1 == "CA" and at2 == "CA"):
+                        if {at1, at2} == {"N", "C"}:
+                            # True head-to-tail cyclization connects C of HIGHER residue back to N of LOWER residue
+                            is_reverse_ht = (at1 == "N" and i1 < i2) or (at2 == "N" and i2 < i1)
+                            if is_reverse_ht:
+                                has_gapped_cyclic_annot = True
+                                has_explicit_head_to_tail = True
+                        else:
+                            # Side-chain / non-backbone crosslink spanning >= 3 residues
+                            has_gapped_cyclic_annot = True
                 except ValueError:
                     pass
             if u is not None and v is not None and u != v:
-                _add_bond(u, v, 1, False, inter_res=True)
+                if (min(u, v), max(u, v)) not in bond_set:
+                    _add_bond(u, v, 1, False, inter_res=True)
+                    val_sum[u] += 1
+                    val_sum[v] += 1
 
         # Unannotated 3D covalent crosslink / cyclization fallback across different residues
         n_res_total = len(res_atom_indices)
         if n_res_total >= 2:
-            # Track current bond order sum per atom to prevent steric-clash false bonds
-            val_sum = [0] * len(atoms)
-            for u, v, order, _ in bonds:
-                ov = order if order <= 4 else 1
-                val_sum[u] += ov
-                val_sum[v] += ov
-
             coords_all = np.array([(a.x, a.y, a.z) for a in atoms], dtype=np.float32)
             # Only check pairs between different residues that are within 2.35 A
             diff = coords_all[:, None, :] - coords_all[None, :, :]

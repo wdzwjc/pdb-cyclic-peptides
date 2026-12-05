@@ -37,7 +37,7 @@
     </div>
   </header>
 
-  <section class="stats-strip" id="stats-strip">
+  <section class="stats-strip stats-strip-5" id="stats-strip">
     <div class="stat-card">
       <span class="stat-label">Matching 2D Graphs</span>
       <span class="stat-val" id="stat-matching">—</span>
@@ -46,12 +46,17 @@
     <div class="stat-card">
       <span class="stat-label">High-Confidence CPs</span>
       <span class="stat-val accent-green" id="stat-high">—</span>
-      <span class="stat-sub">Vilya-aligned &amp; polypeptide CPs</span>
+      <span class="stat-sub">Complete, Vilya-aligned CPs</span>
     </div>
     <div class="stat-card">
       <span class="stat-label">Lower-Confidence CPs</span>
       <span class="stat-val accent-amber" id="stat-low">—</span>
-      <span class="stat-sub">Small-ring, hybrids &amp; borderline</span>
+      <span class="stat-sub">Complete hybrids &amp; small rings</span>
+    </div>
+    <div class="stat-card">
+      <span class="stat-label">Manually Examined</span>
+      <span class="stat-val accent-rose" id="stat-review">—</span>
+      <span class="stat-sub">Incomplete / gapped / review</span>
     </div>
     <div class="stat-card">
       <span class="stat-label">Matching PDB Entries</span>
@@ -80,6 +85,7 @@
           <button class="chip" data-preset="vilya_riptides" type="button">Vilya Riptides-like</button>
           <button class="chip" data-preset="high" type="button">High Confidence</button>
           <button class="chip" data-preset="low" type="button">Lower Confidence</button>
+          <button class="chip" data-preset="review" type="button">Manually Examined</button>
           <button class="chip" data-preset="noncanon" type="button">Non-Canonical</button>
           <button class="chip" data-preset="bound" type="button">Protein-Bound</button>
         </div>
@@ -113,10 +119,11 @@
 
       <div class="filter-block">
         <span class="filter-label">Confidence Tier</span>
-        <div class="segmented" id="conf-seg">
+        <div class="segmented segmented-4" id="conf-seg">
           <button class="seg-btn active" data-conf="all" type="button">All</button>
           <button class="seg-btn" data-conf="high" type="button">High</button>
-          <button class="seg-btn" data-conf="low" type="button">Lower Conf.</button>
+          <button class="seg-btn" data-conf="low" type="button">Low</button>
+          <button class="seg-btn" data-conf="review" type="button">Examined</button>
         </div>
       </div>
 
@@ -398,9 +405,9 @@
         <h3>1. Vilya-Aligned All-Atom Definition</h3>
         <p>Following Vilya-1 (<a href="https://arxiv.org/abs/2607.09998" target="_blank" rel="noopener">arXiv:2607.09998</a>) and Vilya-2 / Riptides (<a href="https://arxiv.org/abs/2607.25156" target="_blank" rel="noopener">arXiv:2607.25156</a>), molecules are represented as uniform all-atom covalent graphs built directly from PDB mmCIF Model 1 coordinates, wwPDB Chemical Component Dictionary (CCD) bond orders/charges, sequential polymer bonds, <code>_struct_conn</code> (<code>covale</code>/<code>disulf</code>), and strict 3D covalent-distance fallback. Covalently linked small chains (e.g., peptide + TBMB/TATA staple or caps, disulfide-bridged peptide dimers) are merged into single components, while covalent bonds to large receptor proteins (&gt; 256 heavy atoms) are severed and flagged so covalent-warhead cyclic peptides are retained. Only molecules with <strong>&le; 256 heavy atoms</strong> are included.</p>
 
-        <h3>2. Two-Tier High-Recall Confidence Classification</h3>
+        <h3>2. Three-Tier High-Recall Confidence Classification</h3>
         <ul>
-          <li><strong>High-Confidence Cyclic Peptides:</strong> Contain a macrocyclic ring of <strong>&ge; 12 heavy atoms</strong> (via Minimum Cycle Basis or transannularly bridged rings &ge; 7) AND satisfy at least one of:
+          <li><strong>High-Confidence Cyclic Peptides:</strong> Single connected, non-overlapping 3D structures with a macrocyclic ring of <strong>&ge; 12 heavy atoms</strong> (via Minimum Cycle Basis or transannularly bridged rings &ge; 7) satisfying at least one of:
             <ul>
               <li><code>polypeptide_macrocycle</code>: &ge; 3 peptide residues with at least 1 ring amide or &ge; 2 peptide residues in the macrocycle ring.</li>
               <li><code>peptidic_macrocycle_3plus_amides</code>: &ge; 3 internal amide/thioamide bonds in the macrocycle ring (Vilya-1 CSD criterion).</li>
@@ -409,15 +416,20 @@
               <li><code>modified_cyclic_peptide_ripp</code>: &ge; 2 internal amides + azole/disulfide/thioether in the ring (RiPPs, lanthipeptides, thiopeptides).</li>
             </ul>
           </li>
-          <li><strong>Lower-Confidence / Borderline CPs (zero-miss safety net):</strong>
+          <li><strong>Lower-Confidence / Borderline CPs:</strong> Complete, single-component 3D structures that are chemically borderline:
             <ul>
               <li><code>small_ring_9_11_cp</code>: 9–11 atom cyclic peptides (e.g., cyclic tripeptides, Cys-X-Cys disulfide loops).</li>
               <li><code>low_amide_peptidomimetic_2amides</code> / <code>low_amide_hybrid_macrocycle</code>: &ge; 12-atom ring with 1–2 amides plus amino-acid/ester/urea/sulfonamide/azole/triazole character (e.g., FK506, rapamycin, HCV macrocyclic protease inhibitors).</li>
-              <li><code>peptidomimetic_heterocycle_macrocycle</code>: &ge; 12-atom ring with peptide bioisosteres.</li>
-              <li><code>unusual_polypeptide_cycle</code> / <code>gapped_annotated_cp</code>: Unusual polypeptide cycles or PDB-annotated cyclic peptides whose resolved 3D ring is broken by missing coordinates.</li>
+              <li><code>peptidomimetic_heterocycle_macrocycle</code> / <code>unusual_polypeptide_cycle</code>.</li>
             </ul>
           </li>
-          <li><strong>Excluded Non-Peptide Macrocycles:</strong> Tetrapyrroles/hemes/chlorophylls/corrins, circular DNA/RNA/cyclic dinucleotides, cyclodextrins, crown ethers, and zero-amide polyketide macrolides.</li>
+          <li><strong>Manually Examined / Incomplete:</strong> Quarantined structural edge cases retained for zero-miss completeness:
+            <ul>
+              <li><code>gapped_annotated_cp</code>: Real PDB-annotated cyclic peptides (head-to-tail, disulfide, lactam staple, or selenoether in <code>_struct_conn</code>) whose resolved 3D coordinates are missing disordered loop residues so the resolved graph appears open or broken.</li>
+              <li><code>disconnected_fragments_review</code> / <code>overlapping_atoms_review</code>: Multi-fragment or steric-overlap structures flagged for manual inspection.</li>
+            </ul>
+          </li>
+          <li><strong>Excluded Non-Peptide Macrocycles &amp; Artifacts:</strong> Tetrapyrroles/hemes/chlorophylls/corrins, circular DNA/RNA/cyclic dinucleotides, cyclodextrins, crown ethers, zero-amide polyketide macrolides, CA-only <code>UNK</code> traces, and altloc/microheterogeneity overlaps.</li>
         </ul>
 
         <h3>3. 2D Molecular Graph Grouping</h3>

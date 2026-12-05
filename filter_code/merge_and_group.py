@@ -126,9 +126,12 @@ def _render_2d_svg(args: tuple[str, str]) -> tuple[str, str]:
         return gid, ""
 
 
+CONF_RANK = {"high": 0, "low": 1, "review": 2}
+
+
 def _instance_sort_key(inst: dict[str, Any]) -> tuple:
-    # Prefer high confidence, sanitized, high-res X-ray/EM over NMR, lower resolution, lower B-factor
-    conf_rank = 0 if inst["confidence"] == "high" else 1
+    # Prefer high confidence > low > review, sanitized, lower resolution, lower B-factor
+    conf_rank = CONF_RANK.get(inst["confidence"], 2)
     san_rank = 0 if inst.get("sanitized", True) else 1
     res = inst.get("resolution")
     res_val = float(res) if res is not None else 99.0
@@ -215,8 +218,12 @@ def main() -> None:
         insts.sort(key=_instance_sort_key)
         rep = insts[0]
 
-        has_high = any(i["confidence"] == "high" for i in insts)
-        conf = "high" if has_high else "low"
+        if any(i["confidence"] == "high" for i in insts):
+            conf = "high"
+        elif any(i["confidence"] == "low" for i in insts):
+            conf = "low"
+        else:
+            conf = "review"
         reasons = sorted({i["reason"] for i in insts})
         cyc_types = sorted({t for i in insts for t in i.get("cyclization_types", [])})
         methods = sorted({m.strip() for i in insts for m in i.get("method", "").split(";") if m.strip()})
@@ -277,9 +284,9 @@ def main() -> None:
             }
         )
 
-    # Sort groups: High confidence first, then by n_pdbs descending, then n_heavy ascending
+    # Sort groups: High > Low > Review, then by n_pdbs descending, then n_heavy ascending
     group_records.sort(
-        key=lambda g: (0 if g["confidence"] == "high" else 1, -g["n_pdbs"], g["n_heavy"], g["smiles"])
+        key=lambda g: (CONF_RANK.get(g["confidence"], 2), -g["n_pdbs"], g["n_heavy"], g["smiles"])
     )
 
     # Assign stable group IDs and link stereoisomers sharing connectivity
@@ -318,7 +325,7 @@ def main() -> None:
             {
                 "id": g["id"],
                 "n": g["name"],
-                "c": 1 if g["confidence"] == "high" else 0,
+                "c": g["confidence"],
                 "r": g["primary_reason"],
                 "ct": g["cyclization_types"],
                 "can": 1 if g["is_canonical"] else 0,
@@ -423,6 +430,7 @@ def main() -> None:
     # 4. Write summary.json
     n_high_groups = sum(1 for g in group_records if g["confidence"] == "high")
     n_low_groups = sum(1 for g in group_records if g["confidence"] == "low")
+    n_review_groups = sum(1 for g in group_records if g["confidence"] == "review")
     unique_pdbs = {pid for (_, pid) in by_smi_pdb}
     reason_counts = Counter(g["primary_reason"] for g in group_records)
     cyc_counts = Counter(t for g in group_records for t in g["cyclization_types"])
@@ -437,6 +445,7 @@ def main() -> None:
         "unique_2d_graphs": len(group_records),
         "high_confidence_graphs": n_high_groups,
         "low_confidence_graphs": n_low_groups,
+        "review_graphs": n_review_groups,
         "vilya_riptides_like_graphs": sum(1 for g in group_records if g["vilya_riptides_like"]),
         "canonical_graphs": sum(1 for g in group_records if g["is_canonical"]),
         "non_canonical_graphs": sum(1 for g in group_records if not g["is_canonical"]),

@@ -16,7 +16,7 @@
     detailCache: new Map(),   // chunkId -> { id: detailObj }
     // Filters
     search: "",
-    conf: "all",              // all | high | low
+    conf: "all",              // all | high | low | review
     haMin: 0,
     haMax: 256,
     ringMin: null,
@@ -147,8 +147,7 @@
     const out = [];
 
     for (const it of state.allItems) {
-      if (state.conf === "high" && it.c !== 1) continue;
-      if (state.conf === "low" && it.c !== 0) continue;
+      if (state.conf !== "all" && it.c !== state.conf) continue;
 
       if (it.ha < state.haMin || it.ha > state.haMax) continue;
       if (state.ringMin !== null && it.mr < state.ringMin) continue;
@@ -218,9 +217,11 @@
         out.sort((a, b) => (b.dt || "").localeCompare(a.dt || "") || b.np - a.np);
         break;
       case "pdbs_desc":
-      default:
-        out.sort((a, b) => (b.c - a.c) || (b.np - a.np) || (a.ha - b.ha));
+      default: {
+        const rank = { high: 0, low: 1, review: 2 };
+        out.sort((a, b) => ((rank[a.c] ?? 2) - (rank[b.c] ?? 2)) || (b.np - a.np) || (a.ha - b.ha));
         break;
+      }
     }
 
     state.filtered = out;
@@ -229,13 +230,15 @@
   function renderStatsAndHistogram() {
     let nHigh = 0;
     let nLow = 0;
+    let nReview = 0;
     const pdbSet = new Set();
     const nBins = 26; // ~10 heavy atoms per bin (0..260)
     const bins = new Array(nBins).fill(0);
 
     for (const it of state.filtered) {
-      if (it.c === 1) nHigh++;
-      else nLow++;
+      if (it.c === "high") nHigh++;
+      else if (it.c === "low") nLow++;
+      else nReview++;
       for (const p of it.all_pdbs) pdbSet.add(p);
       const bi = Math.min(nBins - 1, Math.floor(it.ha / 10));
       bins[bi]++;
@@ -245,6 +248,7 @@
     $("stat-total-graphs").textContent = `of ${fmtInt(state.allItems.length)} total 2D graphs`;
     $("stat-high").textContent = fmtInt(nHigh);
     $("stat-low").textContent = fmtInt(nLow);
+    $("stat-review").textContent = fmtInt(nReview);
     $("stat-pdbs").textContent = fmtInt(pdbSet.size);
 
     const maxBin = Math.max(1, ...bins);
@@ -309,9 +313,11 @@
     const html = slice
       .map((it) => {
         const confBadge =
-          it.c === 1
+          it.c === "high"
             ? `<span class="badge badge-high">High</span>`
-            : `<span class="badge badge-low">Lower Conf.</span>`;
+            : it.c === "low"
+            ? `<span class="badge badge-low">Lower Conf.</span>`
+            : `<span class="badge badge-review">Examined</span>`;
         const canonBadge =
           it.can === 1
             ? `<span class="badge badge-canon">Canonical</span>`
@@ -362,9 +368,11 @@
     tbody.innerHTML = slice
       .map((it) => {
         const conf =
-          it.c === 1
+          it.c === "high"
             ? `<span class="badge badge-high">High</span>`
-            : `<span class="badge badge-low">Low</span>`;
+            : it.c === "low"
+            ? `<span class="badge badge-low">Low</span>`
+            : `<span class="badge badge-review">Examined</span>`;
         return `
           <tr data-id="${it.id}">
             <td><span class="card-id">${it.id}</span></td>
@@ -514,8 +522,16 @@
     $("modal-name").textContent = det.name;
 
     const confB = $("modal-conf-badge");
-    confB.textContent = det.confidence === "high" ? "High Confidence" : "Lower Confidence";
-    confB.className = `badge ${det.confidence === "high" ? "badge-high" : "badge-low"}`;
+    if (det.confidence === "high") {
+      confB.textContent = "High Confidence";
+      confB.className = "badge badge-high";
+    } else if (det.confidence === "low") {
+      confB.textContent = "Lower Confidence";
+      confB.className = "badge badge-low";
+    } else {
+      confB.textContent = "Manually Examined / Incomplete";
+      confB.className = "badge badge-review";
+    }
 
     const canB = $("modal-canon-badge");
     canB.textContent = det.is_canonical ? "Canonical L-AA" : "Non-Canonical";
@@ -714,6 +730,11 @@
       state.conf = "low";
       for (const b of $("conf-seg").querySelectorAll(".seg-btn")) {
         b.classList.toggle("active", b.dataset.conf === "low");
+      }
+    } else if (name === "review") {
+      state.conf = "review";
+      for (const b of $("conf-seg").querySelectorAll(".seg-btn")) {
+        b.classList.toggle("active", b.dataset.conf === "review");
       }
     } else if (name === "noncanon") {
       state.canon = "noncanon";
@@ -960,7 +981,7 @@
         lines.push(
           [
             it.id,
-            it.c === 1 ? "high" : "low",
+            it.c,
             it.r,
             it.can === 1 ? "true" : "false",
             it.ha,
@@ -985,7 +1006,7 @@
     $("btn-export-json").addEventListener("click", () => {
       const payload = state.filtered.map((it) => ({
         group_id: it.id,
-        confidence: it.c === 1 ? "high" : "low",
+        confidence: it.c,
         reason: it.r,
         cyclization_types: it.ct,
         is_canonical: it.can === 1,

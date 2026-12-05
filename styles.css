@@ -14,6 +14,8 @@
   --amber-dim: rgba(251, 191, 36, 0.14);
   --purple: #a78bfa;
   --purple-dim: rgba(167, 139, 250, 0.14);
+  --rose: #fb7185;
+  --rose-dim: rgba(251, 113, 133, 0.14);
   --radius: 10px;
 }
 
@@ -77,6 +79,9 @@ a:hover { text-decoration: underline; }
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
 }
+.stats-strip-5 {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
 .stat-card {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -90,6 +95,7 @@ a:hover { text-decoration: underline; }
 .stat-sub { font-size: 0.74rem; color: var(--text-muted); margin-top: 2px; }
 .accent-green { color: var(--green); }
 .accent-amber { color: var(--amber); }
+.accent-rose { color: var(--rose); }
 .accent-blue { color: var(--blue); }
 
 /* Main layout */
@@ -253,6 +259,9 @@ input:focus, select:focus { outline: none; border-color: var(--blue); }
   padding: 2px;
   gap: 2px;
 }
+.segmented-4 {
+  grid-template-columns: repeat(4, 1fr);
+}
 .seg-btn {
   background: transparent;
   color: var(--text-muted);
@@ -350,6 +359,7 @@ input:focus, select:focus { outline: none; border-color: var(--blue); }
 }
 .badge-high { background: var(--green-dim); color: var(--green); border: 1px solid rgba(52, 211, 153, 0.3); }
 .badge-low { background: var(--amber-dim); color: var(--amber); border: 1px solid rgba(251, 191, 36, 0.3); }
+.badge-review { background: var(--rose-dim); color: var(--rose); border: 1px solid rgba(251, 113, 133, 0.35); }
 .badge-canon { background: var(--blue-dim); color: var(--blue); }
 .badge-noncanon { background: var(--purple-dim); color: var(--purple); }
 .badge-blue { background: var(--blue-dim); color: var(--blue); border: 1px solid rgba(56, 189, 248, 0.35); }

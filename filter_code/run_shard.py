@@ -87,6 +87,7 @@ def main() -> None:
     n_hits = 0
     n_high = 0
     n_low = 0
+    n_review = 0
     n_errors = 0
     pdbs_with_hits = 0
 
@@ -109,14 +110,16 @@ def main() -> None:
                         n_hits += 1
                         if rec["confidence"] == "high":
                             n_high += 1
-                        else:
+                        elif rec["confidence"] == "low":
                             n_low += 1
+                        else:
+                            n_review += 1
                 if n_done % 2500 == 0 or n_done == n_total:
                     dt = time.time() - t_scan
                     rate = n_done / max(dt, 1e-3)
                     print(
                         f"[shard {args.shard_id}] {n_done}/{n_total} ({100.0*n_done/max(n_total,1):.1f}%) "
-                        f"| {rate:.1f} files/s | hits={n_hits} (high={n_high}, low={n_low}) | err={n_errors}",
+                        f"| {rate:.1f} files/s | hits={n_hits} (high={n_high}, low={n_low}, review={n_review}) | err={n_errors}",
                         flush=True,
                     )
 
@@ -129,6 +132,7 @@ def main() -> None:
         "total_hits": n_hits,
         "high_confidence_hits": n_high,
         "low_confidence_hits": n_low,
+        "review_hits": n_review,
         "errors": n_errors,
         "elapsed_sec": round(elapsed, 2),
         "files_per_sec": round(n_done / max(elapsed, 1e-3), 2),
