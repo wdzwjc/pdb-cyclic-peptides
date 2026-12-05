@@ -16,7 +16,9 @@
     detailCache: new Map(),   // chunkId -> { id: detailObj }
     // Filters
     search: "",
-    conf: "all",              // all | high | low | review
+    conf: "all",              // all | high | low | review | removed
+    verdictFilter: "all",     // all | unreviewed | keep | remove | unsure
+    diagFilter: "all",        // all | any_warn | overlap | disconn | open_ring | stretched | clean
     haMin: 0,
     haMax: 256,
     ringMin: null,
@@ -34,13 +36,93 @@
     reason: "all",
     cycTypes: new Set(),
     sort: "pdbs_desc",
+    // Inspection mode & persistent manual reviews
+    inspectMode: false,
+    boldRing: false,
+    highlightRing3D: true,
+    showOverlaps3D: true,
+    reviews: {},              // gid -> { verdict: 'keep'|'remove'|'unsure', note: string, updated: string }
     // Active modal
     currentDetail: null,
+    currentFilteredPos: -1,
     currentInstIdx: 0,
     viewer: null,
     style3d: "stick",
     spinning: false,
   };
+
+  const STORAGE_KEY = "pdb_cp_atlas_manual_reviews_v1";
+
+  function loadReviews() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) state.reviews = JSON.parse(raw) || {};
+    } catch (_) {
+      state.reviews = {};
+    }
+    updateReviewCountBadge();
+  }
+
+  function saveReviews() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state.reviews));
+    } catch (_) {}
+    updateReviewCountBadge();
+  }
+
+  function updateReviewCountBadge() {
+    const cnt = Object.values(state.reviews).filter((r) => r && (r.verdict || r.note)).length;
+    const el = $("review-count");
+    if (el) el.textContent = String(cnt);
+  }
+
+  function getReview(gid) {
+    return state.reviews[gid] || { verdict: "", note: "" };
+  }
+
+  function setVerdict(gid, verdict) {
+    const cur = getReview(gid);
+    if (!verdict && !cur.note) {
+      delete state.reviews[gid];
+    } else {
+      state.reviews[gid] = { verdict: verdict || "", note: cur.note || "", updated: new Date().toISOString() };
+    }
+    saveReviews();
+    if (state.currentDetail && state.currentDetail.id === gid) {
+      syncModalTriageButtons(gid);
+    }
+    renderPage();
+  }
+
+  function setUserNote(gid, note) {
+    const cur = getReview(gid);
+    if (!note && !cur.verdict) {
+      delete state.reviews[gid];
+    } else {
+      state.reviews[gid] = { verdict: cur.verdict || "", note, updated: new Date().toISOString() };
+    }
+    saveReviews();
+  }
+
+  function setBoldRing(on) {
+    state.boldRing = Boolean(on);
+    document.body.classList.toggle("bold-ring", state.boldRing);
+    $("btn-bold-ring").textContent = `Bold Ring: ${state.boldRing ? "ON" : "OFF"}`;
+    $("btn-bold-ring").classList.toggle("active", state.boldRing);
+    $("btn-modal-bold-2d").classList.toggle("active", state.boldRing);
+    if (state.viewer && state.currentDetail) apply3DStyle();
+  }
+
+  function setInspectMode(on) {
+    state.inspectMode = Boolean(on);
+    document.body.classList.toggle("inspect-mode", state.inspectMode);
+    $("btn-inspect-mode").textContent = `Inspection Mode: ${state.inspectMode ? "ON" : "OFF"}`;
+    $("btn-inspect-mode").classList.toggle("active", state.inspectMode);
+    if (state.inspectMode && !state.boldRing) {
+      setBoldRing(true);
+    }
+    renderPage();
+  }
 
   const $ = (id) => document.getElementById(id);
 
@@ -149,6 +231,26 @@
     for (const it of state.allItems) {
       if (state.conf !== "all" && it.c !== state.conf) continue;
 
+      if (state.verdictFilter !== "all") {
+        const v = getReview(it.id).verdict || "";
+        if (state.verdictFilter === "unreviewed" && v !== "") continue;
+        if (state.verdictFilter !== "unreviewed" && v !== state.verdictFilter) continue;
+      }
+
+      if (state.diagFilter !== "all") {
+        const hasOv = (it.ov || 0) > 0;
+        const hasDis = (it.nf || 1) > 1;
+        const hasOpen = (it.mr || 0) < 9;
+        const hasStretch = (it.mbl || 0) > 2.25;
+        const anyWarn = hasOv || hasDis || hasOpen || hasStretch;
+        if (state.diagFilter === "any_warn" && !anyWarn) continue;
+        if (state.diagFilter === "overlap" && !hasOv) continue;
+        if (state.diagFilter === "disconn" && !hasDis) continue;
+        if (state.diagFilter === "open_ring" && !hasOpen) continue;
+        if (state.diagFilter === "stretched" && !hasStretch) continue;
+        if (state.diagFilter === "clean" && anyWarn) continue;
+      }
+
       if (it.ha < state.haMin || it.ha > state.haMax) continue;
       if (state.ringMin !== null && it.mr < state.ringMin) continue;
       if (state.ringMax !== null && it.mr > state.ringMax) continue;
@@ -218,8 +320,8 @@
         break;
       case "pdbs_desc":
       default: {
-        const rank = { high: 0, low: 1, review: 2 };
-        out.sort((a, b) => ((rank[a.c] ?? 2) - (rank[b.c] ?? 2)) || (b.np - a.np) || (a.ha - b.ha));
+        const rank = { high: 0, low: 1, review: 2, removed: 3 };
+        out.sort((a, b) => ((rank[a.c] ?? 3) - (rank[b.c] ?? 3)) || (b.np - a.np) || (a.ha - b.ha));
         break;
       }
     }
@@ -231,6 +333,7 @@
     let nHigh = 0;
     let nLow = 0;
     let nReview = 0;
+    let nRemoved = 0;
     const pdbSet = new Set();
     const nBins = 26; // ~10 heavy atoms per bin (0..260)
     const bins = new Array(nBins).fill(0);
@@ -238,7 +341,8 @@
     for (const it of state.filtered) {
       if (it.c === "high") nHigh++;
       else if (it.c === "low") nLow++;
-      else nReview++;
+      else if (it.c === "review") nReview++;
+      else nRemoved++;
       for (const p of it.all_pdbs) pdbSet.add(p);
       const bi = Math.min(nBins - 1, Math.floor(it.ha / 10));
       bins[bi]++;
@@ -249,6 +353,7 @@
     $("stat-high").textContent = fmtInt(nHigh);
     $("stat-low").textContent = fmtInt(nLow);
     $("stat-review").textContent = fmtInt(nReview);
+    $("stat-removed").textContent = fmtInt(nRemoved);
     $("stat-pdbs").textContent = fmtInt(pdbSet.size);
 
     const maxBin = Math.max(1, ...bins);
@@ -317,11 +422,30 @@
             ? `<span class="badge badge-high">High</span>`
             : it.c === "low"
             ? `<span class="badge badge-low">Lower Conf.</span>`
-            : `<span class="badge badge-review">Examined</span>`;
+            : it.c === "review"
+            ? `<span class="badge badge-review">Examined</span>`
+            : `<span class="badge badge-removed">Removed?</span>`;
         const canonBadge =
           it.can === 1
             ? `<span class="badge badge-canon">Canonical</span>`
             : `<span class="badge badge-noncanon">Non-Canon</span>`;
+        const rev = getReview(it.id);
+        const verdictClass = rev.verdict ? `card-verdict-${rev.verdict}` : "";
+        const verdictBadge =
+          rev.verdict === "keep"
+            ? `<span class="badge badge-high">✓ KEEP</span>`
+            : rev.verdict === "remove"
+            ? `<span class="badge badge-removed">✕ REMOVE</span>`
+            : rev.verdict === "unsure"
+            ? `<span class="badge badge-low">? UNSURE</span>`
+            : "";
+
+        const diagPills = [];
+        if ((it.ov || 0) > 0) diagPills.push(`<span class="badge badge-warn">OVERLAP ${it.ov}</span>`);
+        if ((it.nf || 1) > 1) diagPills.push(`<span class="badge badge-warn">${it.nf} FRAGS</span>`);
+        if ((it.mr || 0) < 9) diagPills.push(`<span class="badge badge-warn-amber">OPEN RING</span>`);
+        if ((it.mbl || 0) > 2.25) diagPills.push(`<span class="badge badge-warn-amber">BOND ${it.mbl}Å</span>`);
+
         const cachedChunk = state.svgCache.get(it.sc);
         const svgHtml =
           cachedChunk && cachedChunk[it.id]
@@ -335,14 +459,15 @@
           it.np > 4 ? `<span class="pdb-pill">+${it.np - 4}</span>` : "";
 
         return `
-          <article class="cp-card" data-id="${it.id}">
+          <article class="cp-card ${verdictClass}" data-id="${it.id}">
             <div class="card-top">
-              <span class="card-id">${it.id}</span>
-              <div class="card-badges">${confBadge}${canonBadge}</div>
+              <span class="card-id">${it.id}${it.old_id ? ` <small style="color:#94a3b8">(${it.old_id})</small>` : ""}</span>
+              <div class="card-badges">${verdictBadge}${confBadge}${canonBadge}</div>
             </div>
             <div class="card-svg" id="svg-${it.id}">${svgHtml}</div>
             <div class="card-body">
               <div class="card-name" title="${escapeHtml(it.n)}">${escapeHtml(it.n)}</div>
+              ${diagPills.length ? `<div class="card-diag-row">${diagPills.join("")}</div>` : ""}
               <div class="metrics-row">
                 <span class="metric-pill">HA <b>${it.ha}</b></span>
                 <span class="metric-pill">Ring <b>${it.mr}</b></span>
@@ -351,6 +476,11 @@
                 <span class="metric-pill">PDBs <b>${it.np}</b></span>
               </div>
               <div class="pdb-pills">${pdbPills}${morePdbs}</div>
+              <div class="card-triage-row">
+                <button class="btn-triage t-keep ${rev.verdict === "keep" ? "active" : ""}" data-card-verdict="keep" data-gid="${it.id}" type="button">Keep</button>
+                <button class="btn-triage t-remove ${rev.verdict === "remove" ? "active" : ""}" data-card-verdict="remove" data-gid="${it.id}" type="button">Remove</button>
+                <button class="btn-triage t-unsure ${rev.verdict === "unsure" ? "active" : ""}" data-card-verdict="unsure" data-gid="${it.id}" type="button">Unsure</button>
+              </div>
             </div>
           </article>
         `;
@@ -359,7 +489,19 @@
     grid.innerHTML = html;
 
     for (const card of grid.querySelectorAll(".cp-card")) {
-      card.addEventListener("click", () => openDetailModal(card.dataset.id));
+      card.addEventListener("click", (e) => {
+        if (e.target.closest("[data-card-verdict]")) return;
+        openDetailModal(card.dataset.id);
+      });
+    }
+    for (const btn of grid.querySelectorAll("[data-card-verdict]")) {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const gid = btn.dataset.gid;
+        const v = btn.dataset.cardVerdict;
+        const cur = getReview(gid).verdict;
+        setVerdict(gid, cur === v ? "" : v);
+      });
     }
   }
 
@@ -372,7 +514,9 @@
             ? `<span class="badge badge-high">High</span>`
             : it.c === "low"
             ? `<span class="badge badge-low">Low</span>`
-            : `<span class="badge badge-review">Examined</span>`;
+            : it.c === "review"
+            ? `<span class="badge badge-review">Examined</span>`
+            : `<span class="badge badge-removed">Removed?</span>`;
         return `
           <tr data-id="${it.id}">
             <td><span class="card-id">${it.id}</span></td>
@@ -437,23 +581,80 @@
 
   function apply3DStyle() {
     if (!state.viewer) return;
+    const det = state.currentDetail;
+    const inst = det && det.instances[state.currentInstIdx];
+    const ringAtoms = (inst && inst.ring_atoms) || [];
+    const overlapAtoms = (inst && inst.overlap_atoms) || [];
+
     state.viewer.setStyle({}, {});
-    if (state.style3d === "stick") {
-      state.viewer.setStyle({}, { stick: { radius: 0.18, colorscheme: "Jmol" } });
-    } else if (state.style3d === "ballstick") {
-      state.viewer.setStyle(
-        {},
-        {
-          stick: { radius: 0.12, colorscheme: "Jmol" },
-          sphere: { scale: 0.28, colorscheme: "Jmol" },
-        }
-      );
-    } else if (state.style3d === "sphere") {
-      state.viewer.setStyle({}, { sphere: { colorscheme: "Jmol" } });
-    } else if (state.style3d === "line") {
-      state.viewer.setStyle({}, { line: { linewidth: 2.2, colorscheme: "Jmol" } });
+    const useRingHighlight = state.highlightRing3D && ringAtoms.length > 0;
+
+    if (useRingHighlight) {
+      // Dim non-ring side chains so the macrocycle ring pops out unmistakably in 3D
+      if (state.style3d === "sphere") {
+        state.viewer.setStyle({}, { sphere: { scale: 0.72, opacity: 0.55, colorscheme: "Jmol" } });
+        state.viewer.setStyle({ serial: ringAtoms }, { sphere: { scale: 0.95, color: "#f97316" } });
+      } else if (state.style3d === "line") {
+        state.viewer.setStyle({}, { line: { linewidth: 1.5, colorscheme: "Jmol" } });
+        state.viewer.setStyle({ serial: ringAtoms }, { stick: { radius: 0.22, color: "#f97316" } });
+      } else if (state.style3d === "ballstick") {
+        state.viewer.setStyle(
+          {},
+          {
+            stick: { radius: 0.10, opacity: 0.72, colorscheme: "Jmol" },
+            sphere: { scale: 0.22, opacity: 0.72, colorscheme: "Jmol" },
+          }
+        );
+        state.viewer.setStyle(
+          { serial: ringAtoms },
+          {
+            stick: { radius: 0.25, color: "#f97316" },
+            sphere: { scale: 0.34, colorscheme: "Jmol" },
+          }
+        );
+      } else {
+        // Default Stick with bold orange macrocycle backbone + Jmol heteroatoms
+        state.viewer.setStyle({}, { stick: { radius: 0.11, opacity: 0.72, colorscheme: "Jmol" } });
+        state.viewer.setStyle(
+          { serial: ringAtoms },
+          { stick: { radius: state.boldRing ? 0.30 : 0.25, color: "#f97316" } }
+        );
+      }
+    } else {
+      if (state.style3d === "stick") {
+        state.viewer.setStyle({}, { stick: { radius: 0.18, colorscheme: "Jmol" } });
+      } else if (state.style3d === "ballstick") {
+        state.viewer.setStyle(
+          {},
+          {
+            stick: { radius: 0.12, colorscheme: "Jmol" },
+            sphere: { scale: 0.28, colorscheme: "Jmol" },
+          }
+        );
+      } else if (state.style3d === "sphere") {
+        state.viewer.setStyle({}, { sphere: { colorscheme: "Jmol" } });
+      } else if (state.style3d === "line") {
+        state.viewer.setStyle({}, { line: { linewidth: 2.2, colorscheme: "Jmol" } });
+      }
     }
+
+    // Highlight overlapping duplicate atoms (<0.85 A) as bright red translucent spheres
+    if (state.showOverlaps3D && overlapAtoms.length > 0) {
+      state.viewer.addStyle(
+        { serial: overlapAtoms },
+        { sphere: { radius: 0.52, color: "#ef4444", opacity: 0.85 } }
+      );
+    }
+
     state.viewer.render();
+  }
+
+  function syncModalTriageButtons(gid) {
+    const rev = getReview(gid);
+    $("btn-verdict-keep").classList.toggle("active", rev.verdict === "keep");
+    $("btn-verdict-remove").classList.toggle("active", rev.verdict === "remove");
+    $("btn-verdict-unsure").classList.toggle("active", rev.verdict === "unsure");
+    $("modal-user-note").value = rev.note || "";
   }
 
   function display3DInstance(idx) {
@@ -505,6 +706,18 @@
     const item = state.itemById.get(gid);
     if (!item) return;
 
+    state.currentFilteredPos = state.filtered.findIndex((x) => x.id === gid);
+    const totalF = state.filtered.length;
+    if (state.currentFilteredPos >= 0) {
+      $("modal-pos").textContent = `${state.currentFilteredPos + 1} / ${totalF}`;
+      $("btn-modal-prev").disabled = state.currentFilteredPos <= 0;
+      $("btn-modal-next").disabled = state.currentFilteredPos >= totalF - 1;
+    } else {
+      $("modal-pos").textContent = "—";
+      $("btn-modal-prev").disabled = true;
+      $("btn-modal-next").disabled = true;
+    }
+
     $("detail-modal").classList.remove("hidden");
     document.body.style.overflow = "hidden";
     $("modal-title").textContent = gid;
@@ -521,6 +734,14 @@
     $("modal-title").textContent = det.id;
     $("modal-name").textContent = det.name;
 
+    const oldEl = $("modal-old-id");
+    if (det.old_id) {
+      oldEl.textContent = `Previously ${det.old_id}`;
+      oldEl.classList.remove("hidden");
+    } else {
+      oldEl.classList.add("hidden");
+    }
+
     const confB = $("modal-conf-badge");
     if (det.confidence === "high") {
       confB.textContent = "High Confidence";
@@ -528,10 +749,24 @@
     } else if (det.confidence === "low") {
       confB.textContent = "Lower Confidence";
       confB.className = "badge badge-low";
-    } else {
+    } else if (det.confidence === "review") {
       confB.textContent = "Manually Examined / Incomplete";
       confB.className = "badge badge-review";
+    } else {
+      confB.textContent = "Proposed Removal (Inspect)";
+      confB.className = "badge badge-removed";
     }
+
+    // Audit banner + diagnostics
+    $("modal-audit-note").textContent = det.audit_note || "";
+    const dp = [];
+    if ((det.n_overlaps || 0) > 0) dp.push(`<span class="badge badge-warn">OVERLAPPING ATOMS: ${det.n_overlaps} pairs (&lt;0.85Å)</span>`);
+    if ((det.n_frags || 1) > 1) dp.push(`<span class="badge badge-warn">DISCONNECTED: ${det.n_frags} fragments</span>`);
+    if ((det.max_ring_size || 0) < 9) dp.push(`<span class="badge badge-warn-amber">OPEN RING (max ${det.max_ring_size})</span>`);
+    if ((det.max_bond_len || 0) > 2.25) dp.push(`<span class="badge badge-warn-amber">MAX BOND: ${det.max_bond_len}Å</span>`);
+    if (dp.length === 0) dp.push(`<span class="badge badge-high">CLEAN 3D GEOMETRY</span>`);
+    $("modal-diag-pills").innerHTML = dp.join("");
+    syncModalTriageButtons(det.id);
 
     const canB = $("modal-canon-badge");
     canB.textContent = det.is_canonical ? "Canonical L-AA" : "Non-Canonical";
@@ -655,6 +890,8 @@
   function resetFilters() {
     state.search = "";
     state.conf = "all";
+    state.verdictFilter = "all";
+    state.diagFilter = "all";
     state.haMin = 0;
     state.haMax = 256;
     state.ringMin = null;
@@ -674,6 +911,8 @@
     state.page = 1;
 
     $("search-input").value = "";
+    $("verdict-select").value = "all";
+    $("diag-select").value = "all";
     $("ha-min").value = "0";
     $("ha-max").value = "256";
     $("ha-slider-min").value = "0";
@@ -736,6 +975,17 @@
       for (const b of $("conf-seg").querySelectorAll(".seg-btn")) {
         b.classList.toggle("active", b.dataset.conf === "review");
       }
+      setInspectMode(true);
+    } else if (name === "removed") {
+      state.conf = "removed";
+      for (const b of $("conf-seg").querySelectorAll(".seg-btn")) {
+        b.classList.toggle("active", b.dataset.conf === "removed");
+      }
+      setInspectMode(true);
+    } else if (name === "warnings") {
+      state.diagFilter = "any_warn";
+      $("diag-select").value = "any_warn";
+      setInspectMode(true);
     } else if (name === "noncanon") {
       state.canon = "noncanon";
       $("canon-select").value = "noncanon";
@@ -885,6 +1135,88 @@
     });
     $("btn-reset").addEventListener("click", resetFilters);
 
+    // Inspection mode & bold ring buttons
+    $("btn-inspect-mode").addEventListener("click", () => setInspectMode(!state.inspectMode));
+    $("btn-bold-ring").addEventListener("click", () => setBoldRing(!state.boldRing));
+    $("btn-modal-bold-2d").addEventListener("click", () => setBoldRing(!state.boldRing));
+
+    $("btn-ring-3d").addEventListener("click", () => {
+      state.highlightRing3D = !state.highlightRing3D;
+      $("btn-ring-3d").classList.toggle("active", state.highlightRing3D);
+      apply3DStyle();
+    });
+    $("btn-overlaps-3d").addEventListener("click", () => {
+      state.showOverlaps3D = !state.showOverlaps3D;
+      $("btn-overlaps-3d").classList.toggle("active", state.showOverlaps3D);
+      apply3DStyle();
+    });
+
+    // Verdict & diagnostics filters
+    $("verdict-select").addEventListener("change", (e) => {
+      state.verdictFilter = e.target.value;
+      state.page = 1;
+      applyFiltersAndRender();
+    });
+    $("diag-select").addEventListener("change", (e) => {
+      state.diagFilter = e.target.value;
+      state.page = 1;
+      applyFiltersAndRender();
+    });
+
+    // Modal prev / next navigation & triage buttons
+    const stepModal = (delta) => {
+      const nextPos = state.currentFilteredPos + delta;
+      if (nextPos >= 0 && nextPos < state.filtered.length) {
+        openDetailModal(state.filtered[nextPos].id);
+      }
+    };
+    $("btn-modal-prev").addEventListener("click", () => stepModal(-1));
+    $("btn-modal-next").addEventListener("click", () => stepModal(1));
+
+    for (const btn of [$("btn-verdict-keep"), $("btn-verdict-remove"), $("btn-verdict-unsure")]) {
+      btn.addEventListener("click", () => {
+        if (!state.currentDetail) return;
+        const v = btn.dataset.verdict;
+        const cur = getReview(state.currentDetail.id).verdict;
+        setVerdict(state.currentDetail.id, cur === v ? "" : v);
+      });
+    }
+    $("btn-verdict-clear").addEventListener("click", () => {
+      if (!state.currentDetail) return;
+      setVerdict(state.currentDetail.id, "");
+    });
+    $("modal-user-note").addEventListener("input", (e) => {
+      if (!state.currentDetail) return;
+      setUserNote(state.currentDetail.id, e.target.value);
+    });
+
+    $("btn-export-reviews").addEventListener("click", () => {
+      const rows = [];
+      for (const [gid, rev] of Object.entries(state.reviews)) {
+        if (!rev || (!rev.verdict && !rev.note)) continue;
+        const it = state.itemById.get(gid);
+        rows.push({
+          group_id: gid,
+          old_id: it ? (it.old_id || "") : "",
+          verdict: rev.verdict || "",
+          note: rev.note || "",
+          tier: it ? it.c : "",
+          reason: it ? it.r : "",
+          pdb_ids: it ? it.all_pdbs : [],
+          heavy_atoms: it ? it.ha : null,
+          max_ring_size: it ? it.mr : null,
+          name: it ? it.n : "",
+          smiles: it ? it.smi : "",
+          updated: rev.updated || "",
+        });
+      }
+      downloadFile(
+        `pdb_cp_manual_reviews_${rows.length}.json`,
+        JSON.stringify(rows, null, 2),
+        "application/json"
+      );
+    });
+
     // Detail modal controls
     $("modal-close").addEventListener("click", closeDetailModal);
     $("modal-backdrop").addEventListener("click", closeDetailModal);
@@ -893,6 +1225,24 @@
         closeDetailModal();
         $("method-modal").classList.add("hidden");
         document.body.style.overflow = "";
+        return;
+      }
+      // Keyboard triage & stepping when Detail Modal is open and not typing in an input
+      const modalOpen = !$("detail-modal").classList.contains("hidden");
+      const tag = (e.target && e.target.tagName) || "";
+      if (!modalOpen || tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        stepModal(-1);
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        stepModal(1);
+      } else if (e.key === "k" || e.key === "K") {
+        if (state.currentDetail) setVerdict(state.currentDetail.id, "keep");
+      } else if (e.key === "r" || e.key === "R") {
+        if (state.currentDetail) setVerdict(state.currentDetail.id, "remove");
+      } else if (e.key === "u" || e.key === "U") {
+        if (state.currentDetail) setVerdict(state.currentDetail.id, "unsure");
       }
     });
 
@@ -1031,6 +1381,7 @@
   }
 
   async function init() {
+    loadReviews();
     wireEvents();
     updateSliderVisual();
     try {
@@ -1085,6 +1436,9 @@
       if (params.has("q")) {
         state.search = params.get("q");
         $("search-input").value = state.search;
+      }
+      if (params.get("inspect") === "1" || state.conf === "removed" || state.conf === "review") {
+        setInspectMode(true);
       }
 
       updateSliderVisual();

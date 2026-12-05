@@ -30,26 +30,29 @@
         </div>
       </div>
       <div class="topbar-actions">
-        <button id="btn-methodology" class="btn btn-outline" type="button">Methodology &amp; Filter Code</button>
+        <button id="btn-inspect-mode" class="btn btn-inspect" type="button" title="Toggle Inspection Mode: bold macrocycle ring highlight, larger 2D cards, diagnostic badges, and K/R/U triage shortcuts">Inspection Mode: OFF</button>
+        <button id="btn-bold-ring" class="btn btn-outline" type="button" title="Emphasize macrocycle ring in 2D and 3D">Bold Ring: OFF</button>
+        <button id="btn-methodology" class="btn btn-outline" type="button">Methodology &amp; Code</button>
+        <button id="btn-export-reviews" class="btn btn-outline" type="button" title="Export your manual Keep/Remove/Unsure verdicts">Export Reviews (<span id="review-count">0</span>)</button>
         <button id="btn-export-csv" class="btn btn-outline" type="button">Export CSV</button>
         <button id="btn-export-json" class="btn btn-primary" type="button">Export JSON</button>
       </div>
     </div>
   </header>
 
-  <section class="stats-strip stats-strip-5" id="stats-strip">
+  <section class="stats-strip stats-strip-6" id="stats-strip">
     <div class="stat-card">
       <span class="stat-label">Matching 2D Graphs</span>
       <span class="stat-val" id="stat-matching">—</span>
       <span class="stat-sub" id="stat-total-graphs">of — total</span>
     </div>
     <div class="stat-card">
-      <span class="stat-label">High-Confidence CPs</span>
+      <span class="stat-label">High Confidence</span>
       <span class="stat-val accent-green" id="stat-high">—</span>
       <span class="stat-sub">Complete, Vilya-aligned CPs</span>
     </div>
     <div class="stat-card">
-      <span class="stat-label">Lower-Confidence CPs</span>
+      <span class="stat-label">Lower Confidence</span>
       <span class="stat-val accent-amber" id="stat-low">—</span>
       <span class="stat-sub">Complete hybrids &amp; small rings</span>
     </div>
@@ -59,7 +62,12 @@
       <span class="stat-sub">Incomplete / gapped / review</span>
     </div>
     <div class="stat-card">
-      <span class="stat-label">Matching PDB Entries</span>
+      <span class="stat-label">Proposed Removals</span>
+      <span class="stat-val accent-red" id="stat-removed">—</span>
+      <span class="stat-sub">Temporarily restored to inspect</span>
+    </div>
+    <div class="stat-card">
+      <span class="stat-label">Matching PDBs</span>
       <span class="stat-val accent-blue" id="stat-pdbs">—</span>
       <span class="stat-sub" id="stat-scanned">Scanned — PDB mmCIFs</span>
     </div>
@@ -85,7 +93,9 @@
           <button class="chip" data-preset="vilya_riptides" type="button">Vilya Riptides-like</button>
           <button class="chip" data-preset="high" type="button">High Confidence</button>
           <button class="chip" data-preset="low" type="button">Lower Confidence</button>
-          <button class="chip" data-preset="review" type="button">Manually Examined</button>
+          <button class="chip" data-preset="review" type="button">Manually Examined (50)</button>
+          <button class="chip chip-danger" data-preset="removed" type="button">Proposed Removals (48)</button>
+          <button class="chip" data-preset="warnings" type="button">Has Warnings</button>
           <button class="chip" data-preset="noncanon" type="button">Non-Canonical</button>
           <button class="chip" data-preset="bound" type="button">Protein-Bound</button>
         </div>
@@ -118,13 +128,38 @@
       </div>
 
       <div class="filter-block">
-        <span class="filter-label">Confidence Tier</span>
-        <div class="segmented segmented-4" id="conf-seg">
+        <span class="filter-label">Confidence / Audit Tier</span>
+        <div class="segmented segmented-5" id="conf-seg">
           <button class="seg-btn active" data-conf="all" type="button">All</button>
           <button class="seg-btn" data-conf="high" type="button">High</button>
           <button class="seg-btn" data-conf="low" type="button">Low</button>
-          <button class="seg-btn" data-conf="review" type="button">Examined</button>
+          <button class="seg-btn" data-conf="review" type="button">Exam.</button>
+          <button class="seg-btn" data-conf="removed" type="button">Rem.</button>
         </div>
+      </div>
+
+      <div class="filter-block">
+        <label class="filter-label" for="verdict-select">Manual Review Verdict</label>
+        <select id="verdict-select">
+          <option value="all">All Verdicts</option>
+          <option value="unreviewed">Unreviewed Only</option>
+          <option value="keep">Marked Keep (True CP)</option>
+          <option value="remove">Marked Remove (Not CP)</option>
+          <option value="unsure">Marked Unsure</option>
+        </select>
+      </div>
+
+      <div class="filter-block">
+        <label class="filter-label" for="diag-select">Structure Diagnostics</label>
+        <select id="diag-select">
+          <option value="all">All Structures</option>
+          <option value="any_warn">Any Warning (Overlap / Disconnected / Open Ring / Stretched)</option>
+          <option value="overlap">Has Overlapping Atoms (&lt;0.85 &Aring;)</option>
+          <option value="disconn">Has Disconnected Fragments (&ge;2)</option>
+          <option value="open_ring">No Closed Ring (&lt;9 atoms)</option>
+          <option value="stretched">Has Stretched Bond (&gt;2.25 &Aring;)</option>
+          <option value="clean">Clean Only (0 Warnings)</option>
+        </select>
       </div>
 
       <div class="filter-block">
@@ -283,16 +318,39 @@
     <div class="modal-backdrop" id="modal-backdrop"></div>
     <div class="modal-dialog">
       <div class="modal-header">
-        <div>
+        <div class="modal-header-main">
           <div class="modal-title-row">
+            <div class="modal-nav-group">
+              <button id="btn-modal-prev" class="btn-mini" type="button" title="Previous filtered CP (Left Arrow)">&larr; Prev</button>
+              <span id="modal-pos" class="modal-pos">1 / 1</span>
+              <button id="btn-modal-next" class="btn-mini" type="button" title="Next filtered CP (Right Arrow)">Next &rarr;</button>
+            </div>
             <h2 id="modal-title">CP00001</h2>
+            <span id="modal-old-id" class="badge badge-neutral hidden"></span>
             <span id="modal-conf-badge" class="badge"></span>
             <span id="modal-canon-badge" class="badge"></span>
             <span id="modal-vilya-badge" class="badge badge-blue hidden">Vilya Riptides-like</span>
           </div>
           <p id="modal-name" class="modal-subtitle"></p>
         </div>
-        <button id="modal-close" class="close-btn" type="button" aria-label="Close">&times;</button>
+        <div class="modal-triage-bar">
+          <span class="triage-label">Verdict:</span>
+          <button id="btn-verdict-keep" class="btn-triage t-keep" data-verdict="keep" type="button" title="Mark Keep (Shortcut: K)">[K] Keep</button>
+          <button id="btn-verdict-remove" class="btn-triage t-remove" data-verdict="remove" type="button" title="Mark Remove (Shortcut: R)">[R] Remove</button>
+          <button id="btn-verdict-unsure" class="btn-triage t-unsure" data-verdict="unsure" type="button" title="Mark Unsure (Shortcut: U)">[U] Unsure</button>
+          <button id="btn-verdict-clear" class="btn-mini" type="button" title="Clear verdict">Clear</button>
+          <button id="modal-close" class="close-btn" type="button" aria-label="Close">&times;</button>
+        </div>
+      </div>
+
+      <div id="modal-audit-banner" class="audit-banner">
+        <div class="audit-banner-left">
+          <span id="modal-audit-note"></span>
+          <div id="modal-diag-pills" class="diag-pills"></div>
+        </div>
+        <div class="audit-note-input-wrap">
+          <input id="modal-user-note" type="text" placeholder="Add manual review note (saved automatically)..." />
+        </div>
       </div>
 
       <div class="modal-body">
@@ -300,7 +358,9 @@
           <div class="panel">
             <div class="panel-header">
               <span>2D Molecular Graph</span>
-              <span class="panel-note">Macrocycle ring highlighted in blue</span>
+              <div class="panel-actions">
+                <button id="btn-modal-bold-2d" class="btn-mini" type="button">Bold Ring Highlight</button>
+              </div>
             </div>
             <div id="modal-svg" class="modal-svg-box"></div>
           </div>
@@ -357,6 +417,8 @@
                   <button class="btn-mini style-btn" data-style="sphere" type="button">Sphere</button>
                   <button class="btn-mini style-btn" data-style="line" type="button">Line</button>
                 </div>
+                <button id="btn-ring-3d" class="btn-mini active" type="button" title="Highlight macrocycle ring atoms in bright gold/cyan and dim side chains">Ring 3D</button>
+                <button id="btn-overlaps-3d" class="btn-mini active" type="button" title="Show overlapping atom pairs (<0.85 A) as bright red spheres">Overlaps</button>
                 <button id="btn-spin" class="btn-mini" type="button">Spin</button>
                 <button id="btn-reset-3d" class="btn-mini" type="button">Reset</button>
                 <button id="btn-dl-sdf" class="btn-mini btn-accent" type="button">Download 3D SDF</button>

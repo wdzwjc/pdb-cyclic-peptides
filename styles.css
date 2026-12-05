@@ -16,6 +16,9 @@
   --purple-dim: rgba(167, 139, 250, 0.14);
   --rose: #fb7185;
   --rose-dim: rgba(251, 113, 133, 0.14);
+  --red: #f87171;
+  --red-dim: rgba(248, 113, 113, 0.16);
+  --orange: #fb923c;
   --radius: 10px;
 }
 
@@ -82,6 +85,171 @@ a:hover { text-decoration: underline; }
 .stats-strip-5 {
   grid-template-columns: repeat(5, minmax(0, 1fr));
 }
+.stats-strip-6 {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+.accent-red { color: var(--red); }
+
+.btn-inspect {
+  background: rgba(249, 115, 22, 0.16);
+  color: #fdba74;
+  border-color: rgba(249, 115, 22, 0.45);
+}
+.btn-inspect:hover { border-color: #f97316; color: #fff; }
+.btn-inspect.active {
+  background: #ea580c;
+  border-color: #f97316;
+  color: #fff;
+  box-shadow: 0 0 0 2px rgba(249, 115, 22, 0.35);
+}
+.btn-outline.active {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: var(--blue);
+  color: var(--blue);
+}
+
+.segmented-5 {
+  grid-template-columns: repeat(5, 1fr);
+}
+.chip-danger {
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #fca5a5;
+}
+.chip-danger:hover, .chip-danger.active {
+  border-color: var(--red);
+  background: var(--red-dim);
+  color: #fecaca;
+}
+.badge-removed {
+  background: var(--red-dim);
+  color: var(--red);
+  border: 1px solid rgba(248, 113, 113, 0.45);
+}
+.badge-warn {
+  background: rgba(239, 68, 68, 0.2);
+  color: #fca5a5;
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  font-family: 'JetBrains Mono', monospace;
+}
+.badge-warn-amber {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fde68a;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  font-family: 'JetBrains Mono', monospace;
+}
+
+/* Bold 2D Macrocycle Ring Highlight (works on every card & modal SVG!) */
+body.bold-ring svg .mr-bond {
+  fill: #f97316 !important;
+  fill-opacity: 0.72 !important;
+  stroke: #ea580c !important;
+  stroke-width: 2.2px !important;
+  stroke-opacity: 0.9 !important;
+}
+body.bold-ring svg .mr-atom {
+  fill: #fb923c !important;
+  fill-opacity: 0.52 !important;
+  stroke: #ea580c !important;
+  stroke-width: 1.8px !important;
+}
+
+/* Inspection Mode card enhancements */
+body.inspect-mode .cards-grid {
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+}
+body.inspect-mode .card-svg {
+  height: 245px;
+}
+body.inspect-mode .card-svg svg {
+  max-height: 235px;
+}
+.card-diag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.card-triage-row {
+  display: none;
+  gap: 5px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  margin-top: 4px;
+}
+body.inspect-mode .card-triage-row {
+  display: flex;
+}
+.card-verdict-keep { border-color: rgba(52, 211, 153, 0.65) !important; }
+.card-verdict-remove { border-color: rgba(248, 113, 113, 0.75) !important; opacity: 0.85; }
+.card-verdict-unsure { border-color: rgba(251, 191, 36, 0.7) !important; }
+
+/* Modal Inspection / Triage Header & Audit Banner */
+.modal-header-main { flex: 1; min-width: 0; }
+.modal-nav-group {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: 4px;
+}
+.modal-pos {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  min-width: 58px;
+  text-align: center;
+}
+.modal-triage-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.triage-label { font-size: 0.72rem; text-transform: uppercase; color: var(--text-muted); font-weight: 600; }
+.btn-triage {
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid var(--border);
+  background: #0b1120;
+  color: var(--text);
+  transition: all 0.14s ease;
+}
+.btn-triage.t-keep:hover, .btn-triage.t-keep.active {
+  background: #059669; border-color: #34d399; color: #fff;
+}
+.btn-triage.t-remove:hover, .btn-triage.t-remove.active {
+  background: #dc2626; border-color: #f87171; color: #fff;
+}
+.btn-triage.t-unsure:hover, .btn-triage.t-unsure.active {
+  background: #d97706; border-color: #fbbf24; color: #fff;
+}
+
+.audit-banner {
+  background: #161f33;
+  border-bottom: 1px solid var(--border);
+  padding: 8px 18px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
+}
+.audit-banner-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; flex: 1; }
+.diag-pills { display: flex; gap: 5px; flex-wrap: wrap; }
+.audit-note-input-wrap { min-width: 240px; flex: 0 1 320px; }
+.audit-note-input-wrap input {
+  width: 100%;
+  background: #0b1120;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 0.76rem;
+}
+.audit-note-input-wrap input:focus { outline: none; border-color: var(--blue); }
+.panel-actions { display: flex; gap: 5px; }
 .stat-card {
   background: var(--surface);
   border: 1px solid var(--border);
