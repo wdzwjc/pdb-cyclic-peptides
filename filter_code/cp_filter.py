@@ -1449,50 +1449,96 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
 
         # Process 'covale' before 'disulf' so true thioacetal C-S bonds (e.g. Echinomycin N2C.CB-NCY.SG)
         # saturate sulfur valence before evaluating any spurious automated 'disulf' S-S records.
-        ordered_conns = sorted(intra_small_conns, key=lambda x: 0 if x["type"] == "covale" else 1)
-        for c in ordered_conns:
-            if c["a1"] not in comp_set or c["a2"] not in comp_set:
-                continue
+        # Then resolve 'disulf' records via maximum-cardinality matching (tie-broken by proximity to
+        # ideal disulfide bond length 2.038 A) so each cysteine SG forms at most ONE disulfide bond,
+        # eliminating hypervalent S-S tangles in cystine-knot peptides (e.g. 2L1J, 2MSO, 31CW, 5ZNU, 9RV3).
+        covale_conns = [c for c in intra_small_conns if c["type"] == "covale"]
+        disulf_conns = [c for c in intra_small_conns if c["type"] == "disulf"]
+
+        def _validate_conn(c: dict) -> tuple[bool, int | None, int | None, float]:
             u = _lookup_atom(c["a1"], c["s1"], c["at1"], c["auth_a1"], c["auth_s1"])
             v = _lookup_atom(c["a2"], c["s2"], c["at2"], c["auth_a2"], c["auth_s2"])
+            if u is None or v is None or u == v:
+                return True, u, v, 0.0
+            au, av = atoms[u], atoms[v]
+            if (c["c1"] and au.comp_id != c["c1"]) or (c["c2"] and av.comp_id != c["c2"]):
+                return False, u, v, 0.0
+            if (c.get("alt1") and au.altloc and c["alt1"] != au.altloc) or (c.get("alt2") and av.altloc and c["alt2"] != av.altloc):
+                return False, u, v, 0.0
+            if c["type"] == "covale":
+                if au.element == "O" and au.atom_name == "O" and val_sum[u] >= 2 and av.element in ("N", "O"):
+                    c_alt = atom_lookup.get((au.asym_id, au.seq_key, "C"))
+                    if c_alt is not None and c_alt != v and val_sum[c_alt] + 1 <= 4:
+                        ac = atoms[c_alt]
+                        if 0.85 <= math.dist((ac.x, ac.y, ac.z), (av.x, av.y, av.z)) <= 2.10:
+                            u, au = c_alt, ac
+                elif av.element == "O" and av.atom_name == "O" and val_sum[v] >= 2 and au.element in ("N", "O"):
+                    c_alt = atom_lookup.get((av.asym_id, av.seq_key, "C"))
+                    if c_alt is not None and c_alt != u and val_sum[c_alt] + 1 <= 4:
+                        ac = atoms[c_alt]
+                        if 0.85 <= math.dist((au.x, au.y, au.z), (ac.x, ac.y, ac.z)) <= 2.10:
+                            v, av = c_alt, ac
+            d_uv = math.dist((au.x, au.y, au.z), (av.x, av.y, av.z))
+            if d_uv < 0.85 or d_uv > 3.20:
+                return False, u, v, d_uv
+            if c["type"] == "disulf" and (val_sum[u] >= 2 or val_sum[v] >= 2):
+                return False, u, v, d_uv
+            if (min(u, v), max(u, v)) not in bond_set:
+                if val_sum[u] + 1 > MAX_VALENCE.get(au.element, 4) or val_sum[v] + 1 > MAX_VALENCE.get(av.element, 4):
+                    return False, u, v, d_uv
+            return True, u, v, d_uv
 
-            # Validate comp_id, altloc, bond distance & valence when both atoms are resolved.
-            # Reject cross-conformer _struct_conn leaks in microheterogeneous chains (e.g. Echinomycin
-            # N2C/NCY altloc A vs B in 3GO3/1XVK/2ADW/1PFE) and reject bogus 'disulf' bonds on
-            # already-divalent thioether sulfurs (e.g. Echinomycin 5YTY/8XP8 2.90 A S-S artifacts).
-            valid_bond = True
-            if u is not None and v is not None and u != v:
-                au, av = atoms[u], atoms[v]
-                if (c["c1"] and au.comp_id != c["c1"]) or (c["c2"] and av.comp_id != c["c2"]):
-                    valid_bond = False
-                elif (c.get("alt1") and au.altloc and c["alt1"] != au.altloc) or (c.get("alt2") and av.altloc and c["alt2"] != av.altloc):
-                    valid_bond = False
-                else:
-                    if c["type"] == "covale":
-                        if au.element == "O" and au.atom_name == "O" and val_sum[u] >= 2 and av.element in ("N", "O"):
-                            c_alt = atom_lookup.get((au.asym_id, au.seq_key, "C"))
-                            if c_alt is not None and c_alt != v and val_sum[c_alt] + 1 <= 4:
-                                ac = atoms[c_alt]
-                                if 0.85 <= math.dist((ac.x, ac.y, ac.z), (av.x, av.y, av.z)) <= 2.10:
-                                    u, au = c_alt, ac
-                        elif av.element == "O" and av.atom_name == "O" and val_sum[v] >= 2 and au.element in ("N", "O"):
-                            c_alt = atom_lookup.get((av.asym_id, av.seq_key, "C"))
-                            if c_alt is not None and c_alt != u and val_sum[c_alt] + 1 <= 4:
-                                ac = atoms[c_alt]
-                                if 0.85 <= math.dist((au.x, au.y, au.z), (ac.x, ac.y, ac.z)) <= 2.10:
-                                    v, av = c_alt, ac
-                    d_uv = math.dist((au.x, au.y, au.z), (av.x, av.y, av.z))
-                    if d_uv < 0.85 or d_uv > 3.20:
-                        valid_bond = False
-                    elif c["type"] == "disulf" and (val_sum[u] >= 2 or val_sum[v] >= 2):
-                        valid_bond = False
-                    elif (min(u, v), max(u, v)) not in bond_set:
-                        if val_sum[u] + 1 > MAX_VALENCE.get(au.element, 4) or val_sum[v] + 1 > MAX_VALENCE.get(av.element, 4):
-                            valid_bond = False
+        accepted_conns: list[tuple[dict, int | None, int | None]] = []
 
-            if not valid_bond:
+        for c in covale_conns:
+            if c["a1"] not in comp_set or c["a2"] not in comp_set:
                 continue
+            ok, u, v, _ = _validate_conn(c)
+            if not ok:
+                continue
+            accepted_conns.append((c, u, v))
+            if u is not None and v is not None and u != v:
+                if (min(u, v), max(u, v)) not in bond_set:
+                    _add_bond(u, v, 1, False, inter_res=True)
+                    val_sum[u] += 1
+                    val_sum[v] += 1
 
+        # Collect valid disulfide candidates and select an optimal 1-to-1 matching
+        disulf_resolved: list[tuple[dict, int, int, float]] = []
+        disulf_unresolved: list[tuple[dict, int | None, int | None]] = []
+        for c in disulf_conns:
+            if c["a1"] not in comp_set or c["a2"] not in comp_set:
+                continue
+            ok, u, v, d_uv = _validate_conn(c)
+            if not ok:
+                continue
+            if u is not None and v is not None and u != v:
+                disulf_resolved.append((c, u, v, d_uv))
+            else:
+                disulf_unresolved.append((c, u, v))
+
+        if disulf_resolved:
+            dg = nx.Graph()
+            edge_map: dict[tuple[int, int], tuple[dict, int, int, float]] = {}
+            for c, u, v, d_uv in disulf_resolved:
+                key = (min(u, v), max(u, v))
+                w = 100.0 - abs(d_uv - 2.038)
+                if key not in edge_map or w > (100.0 - abs(edge_map[key][3] - 2.038)):
+                    edge_map[key] = (c, u, v, d_uv)
+                    dg.add_edge(key[0], key[1], weight=w)
+            matched_pairs = nx.max_weight_matching(dg, maxcardinality=True)
+            for mu, mv in matched_pairs:
+                key = (min(mu, mv), max(mu, mv))
+                c, u, v, _ = edge_map[key]
+                accepted_conns.append((c, u, v))
+                if (min(u, v), max(u, v)) not in bond_set:
+                    _add_bond(u, v, 1, False, inter_res=True)
+                    val_sum[u] += 1
+                    val_sum[v] += 1
+        for c, u, v in disulf_unresolved:
+            accepted_conns.append((c, u, v))
+
+        for c, u, v in accepted_conns:
             if c["type"] == "disulf":
                 has_explicit_disulf = True
             # Detect genuine intra-chain cyclization annotations (excluding skipped-number linear C->N bonds
@@ -1516,11 +1562,6 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
                             has_gapped_cyclic_annot = True
                 except ValueError:
                     pass
-            if u is not None and v is not None and u != v:
-                if (min(u, v), max(u, v)) not in bond_set:
-                    _add_bond(u, v, 1, False, inter_res=True)
-                    val_sum[u] += 1
-                    val_sum[v] += 1
 
         # Unannotated 3D covalent crosslink / cyclization fallback across different residues.
         # Guard against steric clashes: never draw unannotated 3D bonds between clashing residue
@@ -1546,9 +1587,16 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
                     if r1_i != r2_i:
                         clashing_res_pairs.add((min(r1_i, r2_i), max(r1_i, r2_i)))
 
-                cand_pairs = np.argwhere(np.triu(d2 <= 2.35 * 2.35, k=1))
-                for u, v in cand_pairs:
-                    u, v = int(u), int(v)
+                raw_cand_pairs = np.argwhere(np.triu(d2 <= 2.35 * 2.35, k=1))
+                sorted_cands = []
+                for cu, cv in raw_cand_pairs:
+                    u, v = int(cu), int(cv)
+                    au, av = atoms[u], atoms[v]
+                    d = math.sqrt(float(d2[u, v]))
+                    score = abs(d - 2.038) if (au.element == "S" and av.element == "S") else d
+                    sorted_cands.append((score, u, v, d))
+                sorted_cands.sort(key=lambda x: x[0])
+                for _, u, v, d in sorted_cands:
                     ru, rv = int(res_of_atom[u]), int(res_of_atom[v])
                     if ru == rv:
                         continue
@@ -1557,7 +1605,6 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
                     if (u, v) in bond_set:
                         continue
                     au, av = atoms[u], atoms[v]
-                    d = math.sqrt(float(d2[u, v]))
                     if not _is_covalent_pair(au.element, av.element, d, strict=True):
                         continue
                     if val_sum[u] + 1 > MAX_VALENCE.get(au.element, 4):
