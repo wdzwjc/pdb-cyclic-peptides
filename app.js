@@ -1190,7 +1190,7 @@
       setUserNote(state.currentDetail.id, e.target.value);
     });
 
-    $("btn-export-reviews").addEventListener("click", () => {
+    const buildReviewPayload = () => {
       const rows = [];
       for (const [gid, rev] of Object.entries(state.reviews)) {
         if (!rev || (!rev.verdict && !rev.note)) continue;
@@ -1210,6 +1210,22 @@
           updated: rev.updated || "",
         });
       }
+      return rows;
+    };
+
+    $("btn-copy-reviews").addEventListener("click", () => {
+      const rows = buildReviewPayload();
+      const summaryLines = rows.map((r) => `${r.verdict.toUpperCase() || "NOTE"} ${r.group_id}${r.old_id ? " (" + r.old_id + ")" : ""} [${r.pdb_ids.slice(0, 3).join(",")}]${r.note ? " - " + r.note : ""}`);
+      const text = summaryLines.length ? summaryLines.join("\n") : "No manual verdicts saved yet.";
+      navigator.clipboard.writeText(text).then(() => {
+        const b = $("btn-copy-reviews");
+        b.textContent = `Copied (${rows.length})!`;
+        setTimeout(() => (b.textContent = "Copy Reviews"), 1400);
+      });
+    });
+
+    $("btn-export-reviews").addEventListener("click", () => {
+      const rows = buildReviewPayload();
       downloadFile(
         `pdb_cp_manual_reviews_${rows.length}.json`,
         JSON.stringify(rows, null, 2),

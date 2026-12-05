@@ -1427,11 +1427,14 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
                     val_sum[u] += 1
                     val_sum[v] += 1
 
-        # Unannotated 3D covalent crosslink / cyclization fallback across different residues
+        # Unannotated 3D covalent crosslink / cyclization fallback across different residues.
+        # Guard against steric clashes: never draw unannotated 3D bonds between clashing residue
+        # pairs (min atom distance < 1.05 A, e.g. 6R7Q Val6-Met9 at 0.64 A), and skip unannotated
+        # 3D fallback entirely in severely collapsed coordinate sets (>=5 overlaps <0.85 A,
+        # e.g. legacy NMR 1NIL/2I2J) so only true CCD + sequential + _struct_conn bonds define the 2D graph.
         n_res_total = len(res_atom_indices)
         if n_res_total >= 2:
             coords_all = np.array([(a.x, a.y, a.z) for a in atoms], dtype=np.float32)
-            # Only check pairs between different residues that are within 2.35 A
             diff = coords_all[:, None, :] - coords_all[None, :, :]
             d2 = np.sum(diff * diff, axis=-1)
             res_of_atom = np.empty(len(atoms), dtype=np.int32)
@@ -1439,28 +1442,40 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
                 for idx in idxs:
                     res_of_atom[idx] = ri
 
-            cand_pairs = np.argwhere(np.triu(d2 <= 2.35 * 2.35, k=1))
-            for u, v in cand_pairs:
-                u, v = int(u), int(v)
-                if res_of_atom[u] == res_of_atom[v]:
-                    continue
-                if (u, v) in bond_set:
-                    continue
-                au, av = atoms[u], atoms[v]
-                d = math.sqrt(float(d2[u, v]))
-                if not _is_covalent_pair(au.element, av.element, d, strict=True):
-                    continue
-                if val_sum[u] + 1 > MAX_VALENCE.get(au.element, 4):
-                    continue
-                if val_sum[v] + 1 > MAX_VALENCE.get(av.element, 4):
-                    continue
-                _add_bond(u, v, 1, False, inter_res=True)
-                val_sum[u] += 1
-                val_sum[v] += 1
-                if au.element == "S" and av.element == "S":
-                    has_explicit_disulf = True
-                if {au.atom_name, av.atom_name} == {"N", "C"} and abs(au.seq_num - av.seq_num) >= 2:
-                    has_explicit_head_to_tail = True
+            total_severe_clashes = int(np.sum(np.triu(d2 < 0.85 * 0.85, k=1)))
+            if total_severe_clashes < 5:
+                clashing_res_pairs: set[tuple[int, int]] = set()
+                clash_pairs = np.argwhere(np.triu(d2 < 1.05 * 1.05, k=1))
+                for cu, cv in clash_pairs:
+                    r1_i, r2_i = int(res_of_atom[cu]), int(res_of_atom[cv])
+                    if r1_i != r2_i:
+                        clashing_res_pairs.add((min(r1_i, r2_i), max(r1_i, r2_i)))
+
+                cand_pairs = np.argwhere(np.triu(d2 <= 2.35 * 2.35, k=1))
+                for u, v in cand_pairs:
+                    u, v = int(u), int(v)
+                    ru, rv = int(res_of_atom[u]), int(res_of_atom[v])
+                    if ru == rv:
+                        continue
+                    if (min(ru, rv), max(ru, rv)) in clashing_res_pairs:
+                        continue
+                    if (u, v) in bond_set:
+                        continue
+                    au, av = atoms[u], atoms[v]
+                    d = math.sqrt(float(d2[u, v]))
+                    if not _is_covalent_pair(au.element, av.element, d, strict=True):
+                        continue
+                    if val_sum[u] + 1 > MAX_VALENCE.get(au.element, 4):
+                        continue
+                    if val_sum[v] + 1 > MAX_VALENCE.get(av.element, 4):
+                        continue
+                    _add_bond(u, v, 1, False, inter_res=True)
+                    val_sum[u] += 1
+                    val_sum[v] += 1
+                    if au.element == "S" and av.element == "S":
+                        has_explicit_disulf = True
+                    if {au.atom_name, av.atom_name} == {"N", "C"} and abs(au.seq_num - av.seq_num) >= 2:
+                        has_explicit_head_to_tail = True
 
         # Quick graph cycle check before expensive RDKit sanitization
         g_quick = nx.Graph()
