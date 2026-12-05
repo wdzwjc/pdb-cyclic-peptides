@@ -42,6 +42,7 @@
     boldRing: false,
     highlightRing3D: true,
     showOverlaps3D: true,
+    showMetals3D: true,
     reviews: {},              // gid -> { verdict: 'keep'|'remove'|'unsure', note: string, updated: string }
     // Active modal
     currentDetail: null,
@@ -51,7 +52,23 @@
     style3d: "stick",
     spinning: false,
     selectedAtomSerial: null, // 1-based serial in current 3D instance
+    selectedMetalIdx: null,   // 0-based index into inst.metals
     parsedMol: null,          // parsed atoms, bonds, overlaps & PDB labels for active instance
+  };
+
+  const METAL_COLORS = {
+    Fe: "#e06633",
+    Zn: "#7d80b0",
+    Ca: "#22c55e",
+    Mg: "#84cc16",
+    Cu: "#d97706",
+    Mn: "#a855f7",
+    Na: "#c084fc",
+    K:  "#9333ea",
+    Co: "#ec4899",
+    Ni: "#10b981",
+    Cd: "#facc15",
+    Y:  "#38bdf8",
   };
 
   const STORAGE_KEY = "pdb_cp_atlas_manual_reviews_v1";
@@ -272,6 +289,7 @@
       if (state.receptor === "bound" && it.b !== 1) continue;
       if (state.receptor === "unbound" && it.u !== 1) continue;
       if (state.receptor === "covalent" && it.cov !== 1) continue;
+      if (state.receptor === "metal" && !(it.met && it.met.length > 0)) continue;
 
       if (state.method !== "all") {
         const hitMethod = it.m.some((m) => m.toUpperCase().includes(state.method));
@@ -450,6 +468,9 @@
         if ((it.nf || 1) > 1) diagPills.push(`<span class="badge badge-warn">${it.nf} FRAGS</span>`);
         if ((it.mr || 0) < 9) diagPills.push(`<span class="badge badge-warn-amber">OPEN RING</span>`);
         if ((it.mbl || 0) > 2.25) diagPills.push(`<span class="badge badge-warn-amber">BOND ${it.mbl}Å</span>`);
+        if (it.met && it.met.length > 0) {
+          diagPills.push(`<span class="badge badge-metal" title="Non-covalent coordinated metal ion(s) rendered as clickable virtual spheres in 3D (2D graph unchanged)">Virtual Metal: ${escapeHtml(it.met.join(", "))}</span>`);
+        }
 
         const cachedChunk = state.svgCache.get(it.sc);
         const svgHtml =
@@ -743,15 +764,23 @@
     const svgEl = $("modal-svg").querySelector("svg");
     if (!svgEl) return;
     const sel = state.selectedAtomSerial;
+    const selM = state.selectedMetalIdx;
+    const det = state.currentDetail;
+    const inst = det && det.instances[state.currentInstIdx];
     const pm = state.parsedMol;
     const nbrSet = new Set();
     if (sel && pm && pm.adj[sel]) {
       for (const e of pm.adj[sel]) nbrSet.add(e.to);
     }
+    const donorSet = new Set();
+    if (selM !== null && inst && Array.isArray(inst.metals) && inst.metals[selM]) {
+      for (const [aSer] of inst.metals[selM].coords) donorSet.add(aSer);
+    }
     for (const c of svgEl.querySelectorAll(".atom-hit")) {
       const s = Number(c.dataset.serial);
       c.classList.toggle("selected", sel !== null && s === sel);
       c.classList.toggle("neighbor", sel !== null && nbrSet.has(s));
+      c.classList.toggle("metal-donor", selM !== null && donorSet.has(s));
     }
   }
 
@@ -759,12 +788,67 @@
     const box = $("atom-inspector");
     if (!box) return;
     const sel = state.selectedAtomSerial;
+    const selM = state.selectedMetalIdx;
     const pm = state.parsedMol;
     const det = state.currentDetail;
     const inst = det && det.instances[state.currentInstIdx];
+    const metals = (inst && inst.metals) || [];
+
+    // Case A: Virtual coordinated metal ion selected
+    if (selM !== null && metals[selM]) {
+      const m = metals[selM];
+      const donorHtml = m.coords
+        .map(([aSer, d]) => {
+          const da = pm && pm.atoms[aSer];
+          const lbl = da && da.pdb ? `${da.pdb.res}${da.pdb.seq}.${da.pdb.name}` : da ? da.elem : `Atom`;
+          return `<button class="atom-nbr-chip metal-chip" data-jump-atom="${aSer}" type="button" title="Jump to coordinating donor atom #${aSer} in 2D &amp; 3D">&middot;&middot;&middot; #${aSer} ${escapeHtml(lbl)} <b>${d.toFixed(2)}Å</b></button>`;
+        })
+        .join("");
+
+      box.innerHTML = `
+        <div class="atom-insp-top">
+          <div class="atom-insp-title">
+            <span class="atom-serial-badge metal-badge">VIRTUAL ${escapeHtml(m.el)}</span>
+            <span class="atom-pdb-label">Chain ${escapeHtml(m.chain)} &middot; ${escapeHtml(m.comp)} ${escapeHtml(m.seq)} &middot; Atom ${escapeHtml(m.name)}${m.occ < 0.995 ? ` &middot; occ ${m.occ.toFixed(2)}` : ""}</span>
+            <span class="badge badge-metal">Non-covalent ion (not in 2D graph)</span>
+            <span class="atom-coords">(${m.x.toFixed(2)}, ${m.y.toFixed(2)}, ${m.z.toFixed(2)}) &Aring;</span>
+          </div>
+          <div class="atom-insp-actions">
+            <button id="btn-metal-center" class="btn-mini" type="button" title="Center 3D view near this metal ion">Zoom</button>
+            <button id="btn-atom-clear" class="btn-mini" type="button" title="Clear selection">&times; Clear</button>
+          </div>
+        </div>
+        <div class="atom-nbrs-row">
+          <span class="atom-nbr-label">Coordinating donors (${m.coords.length}):</span>
+          ${donorHtml}
+        </div>
+      `;
+
+      for (const b of box.querySelectorAll("[data-jump-atom]")) {
+        b.addEventListener("click", () => selectAtom(Number(b.dataset.jumpAtom), true));
+      }
+      const mcBtn = $("btn-metal-center");
+      if (mcBtn) {
+        mcBtn.addEventListener("click", () => {
+          if (state.viewer) {
+            state.viewer.center({ x: m.x, y: m.y, z: m.z });
+            state.viewer.render();
+          }
+        });
+      }
+      const clrBtn = $("btn-atom-clear");
+      if (clrBtn) clrBtn.addEventListener("click", () => clearAtomSelection());
+      return;
+    }
 
     if (!sel || !pm || !pm.atoms[sel]) {
-      box.innerHTML = `<span class="atom-inspector-hint">Click any atom in the 2D graph or 3D viewer to inspect its PDB residue, coordinates, bond lengths &amp; overlaps.</span>`;
+      const mHint = metals.length
+        ? ` &middot; <b>${metals.length} clickable virtual metal ion(s)</b> shown in 3D: ${metals.map((m, idx) => `<button class="atom-nbr-chip metal-chip" data-jump-metal="${idx}" type="button" style="margin-left:3px">${escapeHtml(m.el)} (${escapeHtml(m.comp)}${escapeHtml(m.seq)})</button>`).join("")}`
+        : "";
+      box.innerHTML = `<span class="atom-inspector-hint">Click any atom in the 2D graph or 3D viewer to inspect its PDB residue, coordinates, bond lengths &amp; overlaps.${mHint}</span>`;
+      for (const b of box.querySelectorAll("[data-jump-metal]")) {
+        b.addEventListener("click", () => selectMetal(Number(b.dataset.jumpMetal), true));
+      }
       return;
     }
 
@@ -774,6 +858,14 @@
     const inRing = ringSet.has(sel);
     const ovList = pm.overlaps[sel] || [];
     const nbrs = pm.adj[sel] || [];
+
+    // Check if this covalent atom coordinates any virtual metal ion(s)
+    const coordMetals = [];
+    metals.forEach((m, mIdx) => {
+      for (const [aSer, d] of m.coords) {
+        if (aSer === sel) coordMetals.push({ mIdx, m, d });
+      }
+    });
 
     const pdbTxt = atom.pdb
       ? `Chain ${escapeHtml(atom.pdb.chain)} &middot; ${escapeHtml(atom.pdb.res)} ${escapeHtml(atom.pdb.seq)} &middot; Atom ${escapeHtml(atom.pdb.name)}${atom.pdb.occ < 0.995 ? ` &middot; occ ${atom.pdb.occ.toFixed(2)}` : ""}`
@@ -786,6 +878,9 @@
     ];
     if (ovList.length > 0) {
       roleBadges.push(`<span class="badge badge-warn">OVERLAP (${ovList.length})</span>`);
+    }
+    if (coordMetals.length > 0) {
+      roleBadges.push(`<span class="badge badge-metal">Metal Donor</span>`);
     }
 
     const bondOrderSym = { 1: "–", 2: "=", 3: "≡", 4: "≈" };
@@ -800,6 +895,12 @@
           })
           .join("")
       : `<span class="atom-inspector-hint">Unbonded (isolated atom)</span>`;
+
+    const metHtml = coordMetals.length
+      ? `<div class="atom-nbrs-row"><span class="atom-nbr-label">Coordinates virtual metal:</span>${coordMetals
+          .map(({ mIdx, m, d }) => `<button class="atom-nbr-chip metal-chip" data-jump-metal="${mIdx}" type="button">&middot;&middot;&middot; [Virtual] ${escapeHtml(m.el)} (${escapeHtml(m.comp)}${escapeHtml(m.seq)}) <b>${d.toFixed(2)}Å</b></button>`)
+          .join("")}</div>`
+      : "";
 
     const ovHtml = ovList.length
       ? `<div class="atom-nbrs-row"><span class="atom-nbr-label">Close &lt;0.85Å:</span>${ovList
@@ -828,11 +929,15 @@
         <span class="atom-nbr-label">Bonded (${nbrs.length}):</span>
         ${nbrHtml}
       </div>
+      ${metHtml}
       ${ovHtml}
     `;
 
     for (const b of box.querySelectorAll("[data-jump-atom]")) {
       b.addEventListener("click", () => selectAtom(Number(b.dataset.jumpAtom), true));
+    }
+    for (const b of box.querySelectorAll("[data-jump-metal]")) {
+      b.addEventListener("click", () => selectMetal(Number(b.dataset.jumpMetal), true));
     }
     const cBtn = $("btn-atom-center");
     if (cBtn) {
@@ -851,6 +956,7 @@
 
   function clearAtomSelection() {
     state.selectedAtomSerial = null;
+    state.selectedMetalIdx = null;
     sync2DAtomHighlight();
     renderAtomInspector();
     if (state.viewer) apply3DStyle();
@@ -858,11 +964,28 @@
 
   function selectAtom(serial3d, forceSelect = false) {
     if (!serial3d || !state.parsedMol || !state.parsedMol.atoms[serial3d]) return;
-    if (!forceSelect && state.selectedAtomSerial === serial3d) {
+    if (!forceSelect && state.selectedAtomSerial === serial3d && state.selectedMetalIdx === null) {
       clearAtomSelection();
       return;
     }
+    state.selectedMetalIdx = null;
     state.selectedAtomSerial = serial3d;
+    sync2DAtomHighlight();
+    renderAtomInspector();
+    if (state.viewer) apply3DStyle();
+  }
+
+  function selectMetal(metalIdx, forceSelect = false) {
+    const det = state.currentDetail;
+    const inst = det && det.instances[state.currentInstIdx];
+    const metals = (inst && inst.metals) || [];
+    if (metalIdx == null || !metals[metalIdx]) return;
+    if (!forceSelect && state.selectedMetalIdx === metalIdx) {
+      clearAtomSelection();
+      return;
+    }
+    state.selectedAtomSerial = null;
+    state.selectedMetalIdx = metalIdx;
     sync2DAtomHighlight();
     renderAtomInspector();
     if (state.viewer) apply3DStyle();
@@ -876,6 +999,7 @@
     const overlapIdx = ((inst && inst.overlap_atoms) || []).map((s) => s - 1).filter((i) => i >= 0);
 
     state.viewer.removeAllLabels();
+    state.viewer.removeAllShapes();
     state.viewer.setStyle({}, {});
     const useRingHighlight = state.highlightRing3D && ringIdx.length > 0;
 
@@ -956,6 +1080,48 @@
       });
     }
 
+    // Render non-covalent coordinated metal ion(s) as clickable virtual spheres + dashed coordination bonds
+    const metals = (inst && inst.metals) || [];
+    if (state.showMetals3D && metals.length > 0 && state.parsedMol) {
+      metals.forEach((m, mIdx) => {
+        const isSel = state.selectedMetalIdx === mIdx;
+        const baseCol = METAL_COLORS[m.el] || "#d946ef";
+        const drawCol = isSel ? "#06b6d4" : baseCol;
+        state.viewer.addSphere({
+          center: { x: m.x, y: m.y, z: m.z },
+          radius: isSel ? 0.78 : 0.62,
+          color: drawCol,
+          opacity: isSel ? 0.96 : 0.85,
+          clickable: true,
+          callback: () => selectMetal(mIdx),
+        });
+        for (const [aSer] of m.coords) {
+          const da = state.parsedMol.atoms[aSer];
+          if (!da) continue;
+          state.viewer.addCylinder({
+            start: { x: m.x, y: m.y, z: m.z },
+            end: { x: da.x, y: da.y, z: da.z },
+            radius: isSel ? 0.075 : 0.055,
+            dashed: true,
+            dashLength: 0.16,
+            gapLength: 0.12,
+            color: drawCol,
+            opacity: 0.9,
+          });
+        }
+        state.viewer.addLabel(`${m.el} (virtual)`, {
+          position: { x: m.x, y: m.y, z: m.z },
+          backgroundColor: "#1e1b4b",
+          backgroundOpacity: 0.88,
+          borderColor: drawCol,
+          borderThickness: isSel ? 2.0 : 1.2,
+          fontColor: isSel ? "#67e8f9" : "#f5d0fe",
+          fontSize: 11,
+          inFront: true,
+        });
+      });
+    }
+
     state.viewer.render();
   }
 
@@ -973,9 +1139,18 @@
     state.currentInstIdx = idx;
     const inst = det.instances[idx];
     state.selectedAtomSerial = null;
+    state.selectedMetalIdx = null;
     state.parsedMol = parseMolBlock(inst.mol_block, inst.res_atoms);
     attach2DAtomHitTargets();
     renderAtomInspector();
+
+    const mBtn = $("btn-metals-3d");
+    const nMet = (inst.metals || []).length;
+    if (mBtn) {
+      mBtn.textContent = nMet > 0 ? `Metals (${nMet})` : "Metals";
+      mBtn.classList.toggle("active", state.showMetals3D && nMet > 0);
+      mBtn.disabled = nMet === 0;
+    }
 
     const vEl = $("viewer-3d");
     if (!state.viewer) {
@@ -1007,10 +1182,14 @@
     const avgFlagHtml = inst.nmr_avg_of
       ? `<span class="badge-nmr-avg" title="${escapeHtml(inst.nmr_avg_note || "")}">${escapeHtml(inst.nmr_avg_type || "NMR avg")} of ${escapeHtml(inst.nmr_avg_of)} (not counted)</span>`
       : "";
+    const metalEls = [...new Set((inst.metals || []).map((m) => m.el))];
+    const metalFlagHtml = metalEls.length
+      ? `<span class="badge-metal" style="margin-left:5px" title="Non-covalent coordinated virtual metal ion(s) shown in 3D (not part of the 2D covalent graph)">+Virtual ${escapeHtml(metalEls.join(", "))}</span>`
+      : "";
     $("viewer-caption").innerHTML = `
       <span>
         <b><a href="https://www.rcsb.org/structure/${inst.pdb_id}" target="_blank" rel="noopener">${inst.pdb_id}</a></b>
-        ${avgFlagHtml}
+        ${avgFlagHtml}${metalFlagHtml}
         &middot; Chain(s) ${escapeHtml(inst.auth_chains.join(", "))}
         &middot; ${escapeHtml(inst.method)} &middot; Res: ${resTxt}
         &middot; ${escapeHtml(inst.release_date || "")}
@@ -1156,12 +1335,14 @@
 
     det.instances.forEach((inst, idx) => {
       const has3d = Boolean(inst.mol_block);
+      const instMetalEls = [...new Set((inst.metals || []).map((m) => m.el))];
       if (has3d) {
         const opt = document.createElement("option");
         opt.value = String(idx);
         const rStr = inst.resolution != null ? `${inst.resolution}Å` : inst.method.split(" ")[0];
+        const metSuffix = instMetalEls.length ? ` [+${instMetalEls.join(",")}]` : "";
         const avgSuffix = inst.nmr_avg_of ? ` — ${inst.nmr_avg_type || "avg"} of ${inst.nmr_avg_of}, uncounted` : "";
-        opt.textContent = `${inst.pdb_id} (Ch ${inst.auth_chains.join(",")}, ${rStr}${avgSuffix})`;
+        opt.textContent = `${inst.pdb_id} (Ch ${inst.auth_chains.join(",")}, ${rStr}${metSuffix}${avgSuffix})`;
         sel.appendChild(opt);
       }
 
@@ -1176,8 +1357,11 @@
       const avgBadge = inst.nmr_avg_of
         ? `<span class="badge-nmr-avg" title="${escapeHtml(inst.nmr_avg_note || "")}">${escapeHtml(inst.nmr_avg_type || "NMR avg")} of ${escapeHtml(inst.nmr_avg_of)}</span>`
         : "";
+      const metBadge = instMetalEls.length
+        ? `<span class="badge-metal" style="margin-left:5px" title="${escapeHtml((inst.metals || []).map((m) => `Virtual ${m.el} (${m.comp}${m.seq}): ${m.coords.length} donors`).join("; "))}">+${escapeHtml(instMetalEls.join(","))}</span>`
+        : "";
       tr.innerHTML = `
-        <td><a href="https://www.rcsb.org/structure/${inst.pdb_id}" target="_blank" rel="noopener"><b>${inst.pdb_id}</b></a>${avgBadge}</td>
+        <td><a href="https://www.rcsb.org/structure/${inst.pdb_id}" target="_blank" rel="noopener"><b>${inst.pdb_id}</b></a>${avgBadge}${metBadge}</td>
         <td>${escapeHtml(inst.auth_chains.join(", "))}${inst.n_copies > 1 ? ` (&times;${inst.n_copies})` : ""}</td>
         <td>${escapeHtml(inst.method.replace("X-RAY DIFFRACTION", "X-RAY").replace("SOLUTION NMR", "NMR").replace("ELECTRON MICROSCOPY", "Cryo-EM"))}</td>
         <td>${inst.resolution != null ? inst.resolution.toFixed(2) : "—"}</td>
@@ -1204,9 +1388,11 @@
     $("detail-modal").classList.add("hidden");
     document.body.style.overflow = "";
     state.selectedAtomSerial = null;
+    state.selectedMetalIdx = null;
     state.parsedMol = null;
     if (state.viewer) {
       state.viewer.removeAllLabels();
+      state.viewer.removeAllShapes();
       state.viewer.spin(false);
     }
     state.spinning = false;
@@ -1488,6 +1674,16 @@
       $("btn-overlaps-3d").classList.toggle("active", state.showOverlaps3D);
       apply3DStyle();
     });
+    $("btn-metals-3d").addEventListener("click", () => {
+      state.showMetals3D = !state.showMetals3D;
+      $("btn-metals-3d").classList.toggle("active", state.showMetals3D);
+      if (!state.showMetals3D && state.selectedMetalIdx !== null) {
+        state.selectedMetalIdx = null;
+        sync2DAtomHighlight();
+        renderAtomInspector();
+      }
+      apply3DStyle();
+    });
 
     // Verdict & diagnostics filters
     $("verdict-select").addEventListener("change", (e) => {
@@ -1762,6 +1958,7 @@
           it.r,
           it.all_pdbs.join(" "),
           (it.avg_pdbs || []).join(" "),
+          (it.met || []).map((m) => `metal:${m} ${m}`).join(" "),
         ]
           .join(" ")
           .toLowerCase();

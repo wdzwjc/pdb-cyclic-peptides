@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261205-1712" />
+  <link rel="stylesheet" href="styles.css?v=20261205-1718" />
   <script src="https://3dmol.org/build/3Dmol-min.js"></script>
 </head>
 <body>
@@ -222,6 +222,7 @@
           <option value="bound">Has Protein-Bound Structure</option>
           <option value="unbound">Has Unbound / Standalone Structure</option>
           <option value="covalent">Covalent to Receptor Protein</option>
+          <option value="metal">Has Coordinated Virtual Metal Ion</option>
         </select>
       </div>
 
@@ -420,6 +421,7 @@
                 </div>
                 <button id="btn-ring-3d" class="btn-mini active" type="button" title="Highlight macrocycle ring atoms in bright gold/cyan and dim side chains">Ring 3D</button>
                 <button id="btn-overlaps-3d" class="btn-mini active" type="button" title="Show overlapping atom pairs (<0.85 A) as bright red spheres">Overlaps</button>
+                <button id="btn-metals-3d" class="btn-mini active" type="button" title="Show non-covalent coordinated metal ion(s) as clickable virtual spheres + dashed coordination bonds">Metals</button>
                 <button id="btn-spin" class="btn-mini" type="button">Spin</button>
                 <button id="btn-reset-3d" class="btn-mini" type="button">Reset</button>
                 <button id="btn-dl-sdf" class="btn-mini btn-accent" type="button">Download 3D SDF</button>
@@ -508,6 +510,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=20261205-1712"></script>
+  <script src="app.js?v=20261205-1718"></script>
 </body>
 </html>
