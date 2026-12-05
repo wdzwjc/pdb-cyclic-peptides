@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261205-1723" />
+  <link rel="stylesheet" href="styles.css?v=20261205-1958" />
   <script src="https://3dmol.org/build/3Dmol-min.js"></script>
 </head>
 <body>
@@ -41,7 +41,7 @@
     </div>
   </header>
 
-  <section class="stats-strip stats-strip-5" id="stats-strip">
+  <section class="stats-strip" id="stats-strip">
     <div class="stat-card">
       <span class="stat-label">Matching 2D Graphs</span>
       <span class="stat-val" id="stat-matching">—</span>
@@ -56,11 +56,6 @@
       <span class="stat-label">Lower Confidence</span>
       <span class="stat-val accent-amber" id="stat-low">—</span>
       <span class="stat-sub">Complete hybrids &amp; small rings</span>
-    </div>
-    <div class="stat-card">
-      <span class="stat-label">Proposed Removals</span>
-      <span class="stat-val accent-red" id="stat-removed">—</span>
-      <span class="stat-sub">Temporarily restored to inspect</span>
     </div>
     <div class="stat-card">
       <span class="stat-label">Matching PDBs</span>
@@ -89,7 +84,6 @@
           <button class="chip" data-preset="vilya_riptides" type="button">Vilya Riptides-like</button>
           <button class="chip" data-preset="high" type="button">High Confidence</button>
           <button class="chip" data-preset="low" type="button">Lower Confidence</button>
-          <button class="chip chip-danger" data-preset="removed" type="button">Proposed Removals</button>
           <button class="chip" data-preset="warnings" type="button">Has Warnings</button>
           <button class="chip" data-preset="noncanon" type="button">Non-Canonical</button>
           <button class="chip" data-preset="bound" type="button">Protein-Bound</button>
@@ -124,11 +118,10 @@
 
       <div class="filter-block">
         <span class="filter-label">Confidence / Audit Tier</span>
-        <div class="segmented segmented-4" id="conf-seg">
+        <div class="segmented" id="conf-seg">
           <button class="seg-btn active" data-conf="all" type="button">All</button>
           <button class="seg-btn" data-conf="high" type="button">High</button>
           <button class="seg-btn" data-conf="low" type="button">Low</button>
-          <button class="seg-btn" data-conf="removed" type="button">Rem.</button>
         </div>
       </div>
 
@@ -497,6 +490,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=20261205-1723"></script>
+  <script src="app.js?v=20261205-1958"></script>
 </body>
 </html>

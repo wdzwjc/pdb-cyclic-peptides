@@ -377,7 +377,8 @@
     $("stat-low").textContent = fmtInt(nLow);
     const statRev = $("stat-review");
     if (statRev) statRev.textContent = fmtInt(nReview);
-    $("stat-removed").textContent = fmtInt(nRemoved);
+    const statRem = $("stat-removed");
+    if (statRem) statRem.textContent = fmtInt(nRemoved);
     $("stat-pdbs").textContent = fmtInt(pdbSet.size);
 
     const maxBin = Math.max(1, ...bins);
