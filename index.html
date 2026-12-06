@@ -86,7 +86,10 @@
           <button class="chip" data-preset="low" type="button">Lower Confidence</button>
           <button class="chip" data-preset="warnings" type="button">Has Warnings</button>
           <button class="chip" data-preset="noncanon" type="button">Non-Canonical</button>
-          <button class="chip" data-preset="bound" type="button">Protein-Bound</button>
+          <button class="chip" data-preset="protein" type="button" title="Groups with at least one protein-bound PDB/copy (includes mixed Protein+DNA / Protein+RNA; excludes DNA-only and RNA-only)">Protein-Bound</button>
+          <button class="chip" data-preset="dna" type="button" title="Groups with at least one non-covalent DNA-bound PDB/copy">DNA-Bound</button>
+          <button class="chip" data-preset="rna" type="button" title="Groups with at least one non-covalent RNA-bound PDB/copy">RNA-Bound</button>
+          <button class="chip" data-preset="bound" type="button" title="Groups bound to any macromolecular target (Protein, DNA, or RNA)">Bound (Any)</button>
         </div>
       </div>
 
@@ -538,6 +541,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=20261206-1910"></script>
+  <script src="app.js?v=20261206-1920"></script>
 </body>
 </html>

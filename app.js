@@ -864,11 +864,24 @@
         if ((it.nf || 1) > 1) diagPills.push(`<span class="badge badge-warn">${it.nf} FRAGS</span>`);
         if ((it.mr || 0) < 9) diagPills.push(`<span class="badge badge-warn-amber">OPEN RING</span>`);
         if ((it.mbl || 0) > 2.25) diagPills.push(`<span class="badge badge-warn-amber">BOND ${it.mbl}Å</span>`);
+        const isMultiTargetGroup = it.bp === 1 && (it.bd === 1 || it.br === 1);
+        if (it.bp === 1) {
+          const pTitle = isMultiTargetGroup
+            ? "Grouped 2D graph has multiple binding states across its PDBs/copies: includes at least one Protein-bound structure/copy (qualifies for Protein-Bound) as well as nucleic-acid-bound structure(s)"
+            : "Group includes at least one Protein-bound structure/copy (non-self polypeptide >=50 res within 5.0 A or covalent to protein)";
+          diagPills.push(`<span class="badge badge-blue" title="${pTitle}">Protein-bound</span>`);
+        }
         if (it.bd === 1) {
-          diagPills.push(`<span class="badge badge-dna" title="Group includes at least one non-covalent DNA-bound structure/copy (direct heavy-atom contacts &le; 4.5 &Aring;)">DNA-bound</span>`);
+          const dTitle = isMultiTargetGroup
+            ? "Grouped 2D graph includes non-covalent DNA-bound structure(s)/copy(ies) (<=4.5 A) in addition to Protein-bound structure(s)"
+            : "Group includes at least one non-covalent DNA-bound structure/copy (direct heavy-atom contacts <=4.5 A)";
+          diagPills.push(`<span class="badge badge-dna" title="${dTitle}">DNA-bound</span>`);
         }
         if (it.br === 1) {
-          diagPills.push(`<span class="badge badge-rna" title="Group includes at least one non-covalent RNA-bound structure/copy (direct heavy-atom contacts &le; 4.5 &Aring;)">RNA-bound</span>`);
+          const rTitle = isMultiTargetGroup
+            ? "Grouped 2D graph includes non-covalent RNA-bound structure(s)/copy(ies) (<=4.5 A) in addition to Protein-bound structure(s)"
+            : "Group includes at least one non-covalent RNA-bound structure/copy (direct heavy-atom contacts <=4.5 A)";
+          diagPills.push(`<span class="badge badge-rna" title="${rTitle}">RNA-bound</span>`);
         }
         if (it.met && it.met.length > 0) {
           diagPills.push(`<span class="badge badge-metal" title="Non-covalent coordinated metal ion(s) rendered as clickable virtual spheres in 3D (2D graph unchanged)">Virtual Metal: ${escapeHtml(it.met.join(", "))}</span>`);
@@ -1923,17 +1936,38 @@
     return `<span class="ctx-badges-wrap">${badges.join("")}</span>`;
   }
 
-  function renderGroupTargetBadgesHtml(item) {
+  function renderGroupTargetBadgesHtml(item, det) {
     if (!item) return "";
+    const insts = det && Array.isArray(det.instances) ? det.instances : [];
+    const nTot = insts.length;
+    let nProt = 0, nDna = 0, nRna = 0, nUnb = 0, nCov = 0;
+    for (const inst of insts) {
+      const bp = Array.isArray(inst.pdb_binding_partners)
+        ? inst.pdb_binding_partners
+        : (Array.isArray(inst.binding_partners) ? inst.binding_partners : (inst.has_receptor ? ["protein"] : []));
+      if (inst.covalent_to_receptor) nCov += 1;
+      if (bp.includes("protein") || inst.covalent_to_receptor) nProt += 1;
+      if (bp.includes("dna")) nDna += 1;
+      if (bp.includes("rna")) nRna += 1;
+      if (inst.pdb_has_unbound_copy || (!inst.covalent_to_receptor && bp.length === 0)) nUnb += 1;
+    }
+    const cntStr = (n) => (nTot > 1 && n > 0 ? ` (${n}/${nTot} PDBs)` : "");
     const parts = [];
-    if (item.cov === 1) parts.push(`<span class="badge badge-low" title="Group-level summary: at least one PDB/copy in this 2D graph is covalently attached to a receptor protein">Group: Covalent-Protein</span>`);
-    else if (item.bp === 1) parts.push(`<span class="badge badge-blue" title="Group-level summary: at least one PDB/copy in this 2D graph is non-covalently bound to Protein">Group: Protein-bound</span>`);
-    if (item.bd === 1) parts.push(`<span class="badge badge-dna" title="Group-level summary: at least one PDB/copy in this 2D graph is non-covalently bound to DNA (direct heavy-atom contacts <=4.5 A)">Group: DNA-bound</span>`);
-    if (item.br === 1) parts.push(`<span class="badge badge-rna" title="Group-level summary: at least one PDB/copy in this 2D graph is non-covalently bound to RNA (direct heavy-atom contacts <=4.5 A)">Group: RNA-bound</span>`);
+    if (item.cov === 1) {
+      parts.push(`<span class="badge badge-low" title="Group-level summary across all PDBs in this 2D graph: ${nCov}/${nTot} PDBs covalently attached to receptor protein">Group: Covalent-Protein${cntStr(nCov)}</span>`);
+    } else if (item.bp === 1) {
+      parts.push(`<span class="badge badge-blue" title="Group-level summary across all PDBs in this 2D graph: ${nProt}/${nTot} PDBs have at least one Protein-bound AU copy (qualifies for Protein-Bound filter)">Group: Protein-bound${cntStr(nProt)}</span>`);
+    }
+    if (item.bd === 1) {
+      parts.push(`<span class="badge badge-dna" title="Group-level summary across all PDBs in this 2D graph: ${nDna}/${nTot} PDBs have at least one non-covalent DNA-bound AU copy (<=4.5 A)">Group: DNA-bound${cntStr(nDna)}</span>`);
+    }
+    if (item.br === 1) {
+      parts.push(`<span class="badge badge-rna" title="Group-level summary across all PDBs in this 2D graph: ${nRna}/${nTot} PDBs have at least one non-covalent RNA-bound AU copy (<=4.5 A)">Group: RNA-bound${cntStr(nRna)}</span>`);
+    }
     if (item.u === 1 && parts.length === 0) {
       parts.push(`<span class="badge badge-neutral" title="Group-level summary: all deposited copies in this 2D graph are unbound / standalone in the asymmetric unit">Group: Unbound</span>`);
     } else if (item.u === 1 && parts.length > 0) {
-      parts.push(`<span class="badge badge-neutral" title="Group-level summary: this 2D graph also has unbound / standalone PDB structure(s) or AU copy(ies)">+Unbound</span>`);
+      parts.push(`<span class="badge badge-neutral" title="Group-level summary: ${nUnb}/${nTot} PDBs in this 2D graph also include an unbound / standalone structure or AU copy">+Unbound${cntStr(nUnb)}</span>`);
     }
     return parts.join("");
   }
@@ -2387,7 +2421,7 @@
 
     $("modal-vilya-badge").classList.toggle("hidden", !det.vilya_riptides_like);
     const tgtEl = $("modal-target-badges");
-    if (tgtEl) tgtEl.innerHTML = renderGroupTargetBadgesHtml(item);
+    if (tgtEl) tgtEl.innerHTML = renderGroupTargetBadgesHtml(item, det);
 
     $("modal-svg").innerHTML = svgChunk[gid] || `<span class="svg-placeholder">No 2D SVG</span>`;
 
@@ -2646,6 +2680,15 @@
     } else if (name === "noncanon") {
       state.canon = "noncanon";
       $("canon-select").value = "noncanon";
+    } else if (name === "protein") {
+      state.receptor = "protein";
+      $("receptor-select").value = "protein";
+    } else if (name === "dna") {
+      state.receptor = "dna";
+      $("receptor-select").value = "dna";
+    } else if (name === "rna") {
+      state.receptor = "rna";
+      $("receptor-select").value = "rna";
     } else if (name === "bound") {
       state.receptor = "bound";
       $("receptor-select").value = "bound";
@@ -2754,6 +2797,11 @@
     });
     $("receptor-select").addEventListener("change", (e) => {
       state.receptor = e.target.value;
+      for (const c of $("preset-chips").querySelectorAll(".chip")) {
+        if (["protein", "dna", "rna", "bound"].includes(c.dataset.preset)) {
+          c.classList.toggle("active", c.dataset.preset === state.receptor);
+        }
+      }
       state.page = 1;
       applyFiltersAndRender();
     });
