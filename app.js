@@ -1366,7 +1366,7 @@
 
     const atom = pm.atoms[sel];
     const chgStr = atom.charge > 0 ? `+${atom.charge > 1 ? atom.charge : ""}` : atom.charge < 0 ? `${atom.charge === -1 ? "-" : atom.charge}` : "";
-    const ringSet = new Set((inst && inst.ring_atoms) || []);
+    const ringSet = new Set((av && av.ring_atoms) || []);
     const inRing = ringSet.has(sel);
     const ovList = pm.overlaps[sel] || [];
     const nbrs = pm.adj[sel] || [];
