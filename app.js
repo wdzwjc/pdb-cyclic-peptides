@@ -1830,8 +1830,8 @@
         const isLong = o.kind === "long";
         const coreCol = isFoc ? "#fff34f" : (isLong ? "#ff1e56" : "#e879f9");
         const glowCol = isFoc ? (isLong ? "#ff1e56" : "#d946ef") : (isLong ? "#ff4d6d" : "#f0abfc");
-        const coreR = isFoc ? 0.36 : 0.28;
-        const glowR = isFoc ? 0.56 : 0.44;
+        const coreR = isFoc ? 0.40 : 0.34;
+        const glowR = isFoc ? 0.62 : 0.54;
 
         // 1. Thick opaque continuous core cylinder along the exact bond segment (au -> av)
         state.viewer.addCylinder({
@@ -1853,18 +1853,18 @@
           fromCap: 1,
           toCap: 1,
           color: glowCol,
-          opacity: isFoc ? 0.42 : 0.30,
+          opacity: isFoc ? 0.44 : 0.34,
         });
         // 3. Clean matching joint spheres at the two endpoints so the bond reads as one continuous highlighted rod
         state.viewer.addSphere({
           center: { x: au.x, y: au.y, z: au.z },
-          radius: coreR * 1.15,
+          radius: coreR * 1.12,
           color: coreCol,
           opacity: 1.0,
         });
         state.viewer.addSphere({
           center: { x: av.x, y: av.y, z: av.z },
-          radius: coreR * 1.15,
+          radius: coreR * 1.12,
           color: coreCol,
           opacity: 1.0,
         });
@@ -1878,8 +1878,9 @@
             : `${o.dist.toFixed(2)} Å (${o.kind})`;
           state.viewer.addLabel(lbl, {
             position: { x: mx, y: my, z: mz },
+            screenOffset: { x: 14, y: -24 },
             backgroundColor: isFoc ? "#18181b" : (isLong ? "#4c0519" : "#3b0764"),
-            backgroundOpacity: 0.94,
+            backgroundOpacity: 0.92,
             borderColor: coreCol,
             borderThickness: isFoc ? 2.4 : 1.5,
             fontColor: isFoc ? "#fef08a" : (isLong ? "#fecdd3" : "#f5d0fe"),
