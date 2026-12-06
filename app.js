@@ -1545,13 +1545,16 @@
     state.showBondOutliers3D = true;
     state.selectedOutlierKey = key;
     state.selectedMetalIdx = null;
-    state.selectedAtomSerial = target.u;
+    state.selectedAtomSerial = null;
     sync2DAtomHighlight();
     renderAtomInspector();
     renderBondOutliersPanel();
     if (state.viewer) {
       apply3DStyle();
-      state.viewer.zoomTo({ index: [target.u - 1, target.v - 1] }, 320);
+      const zoomSet = new Set([target.u - 1, target.v - 1]);
+      for (const e of pm.adj[target.u] || []) zoomSet.add(e.to - 1);
+      for (const e of pm.adj[target.v] || []) zoomSet.add(e.to - 1);
+      state.viewer.zoomTo({ index: [...zoomSet] }, 320);
       state.viewer.render();
     }
   }
@@ -1684,53 +1687,62 @@
     state.viewer.removeAllShapes();
     state.viewer.setStyle({}, {});
     const useRingHighlight = state.highlightRing3D && ringIdx.length > 0;
+    const hasActiveOutliers =
+      state.showBondOutliers3D &&
+      state.parsedMol &&
+      state.parsedMol.bondOutliers.length > 0;
+    const hasFocusedOutlier = hasActiveOutliers && Boolean(state.selectedOutlierKey);
+    // When Bond Outliers overlay is ON, soften background sticks so crowded atoms never hide the highlighted bond segment
+    const bgOp = hasFocusedOutlier ? 0.34 : hasActiveOutliers ? 0.50 : 0.72;
+    const ringOp = hasFocusedOutlier ? 0.42 : hasActiveOutliers ? 0.62 : 1.0;
+    const ringStickR = hasActiveOutliers ? 0.14 : (state.boldRing ? 0.30 : 0.25);
 
     if (useRingHighlight) {
       // Dim non-ring side chains so the macrocycle ring pops out unmistakably in 3D
       if (state.style3d === "sphere") {
-        state.viewer.setStyle({}, { sphere: { scale: 0.72, opacity: 0.55, colorscheme: "Jmol" } });
-        state.viewer.setStyle({ index: ringIdx }, { sphere: { scale: 0.95, color: "#f97316" } });
+        state.viewer.setStyle({}, { sphere: { scale: 0.72, opacity: hasActiveOutliers ? 0.32 : 0.55, colorscheme: "Jmol" } });
+        state.viewer.setStyle({ index: ringIdx }, { sphere: { scale: 0.95, opacity: ringOp, color: "#f97316" } });
       } else if (state.style3d === "line") {
-        state.viewer.setStyle({}, { line: { linewidth: 1.5, colorscheme: "Jmol" } });
-        state.viewer.setStyle({ index: ringIdx }, { stick: { radius: 0.22, color: "#f97316" } });
+        state.viewer.setStyle({}, { line: { linewidth: 1.5, opacity: bgOp, colorscheme: "Jmol" } });
+        state.viewer.setStyle({ index: ringIdx }, { stick: { radius: hasActiveOutliers ? 0.12 : 0.22, opacity: ringOp, color: "#f97316" } });
       } else if (state.style3d === "ballstick") {
         state.viewer.setStyle(
           {},
           {
-            stick: { radius: 0.10, opacity: 0.72, colorscheme: "Jmol" },
-            sphere: { scale: 0.22, opacity: 0.72, colorscheme: "Jmol" },
+            stick: { radius: 0.10, opacity: bgOp, colorscheme: "Jmol" },
+            sphere: { scale: 0.22, opacity: bgOp, colorscheme: "Jmol" },
           }
         );
         state.viewer.setStyle(
           { index: ringIdx },
           {
-            stick: { radius: 0.25, color: "#f97316" },
-            sphere: { scale: 0.34, colorscheme: "Jmol" },
+            stick: { radius: ringStickR, opacity: ringOp, color: "#f97316" },
+            sphere: { scale: hasActiveOutliers ? 0.24 : 0.34, opacity: ringOp, colorscheme: "Jmol" },
           }
         );
       } else {
         // Default Stick with bold orange macrocycle backbone + Jmol heteroatoms
-        state.viewer.setStyle({}, { stick: { radius: 0.11, opacity: 0.72, colorscheme: "Jmol" } });
+        state.viewer.setStyle({}, { stick: { radius: hasActiveOutliers ? 0.09 : 0.11, opacity: bgOp, colorscheme: "Jmol" } });
         state.viewer.setStyle(
           { index: ringIdx },
-          { stick: { radius: state.boldRing ? 0.30 : 0.25, color: "#f97316" } }
+          { stick: { radius: ringStickR, opacity: ringOp, color: "#f97316" } }
         );
       }
     } else {
       if (state.style3d === "stick") {
-        state.viewer.setStyle({}, { stick: { radius: 0.18, colorscheme: "Jmol" } });
+        state.viewer.setStyle({}, { stick: { radius: hasActiveOutliers ? 0.11 : 0.18, opacity: hasActiveOutliers ? bgOp : 1.0, colorscheme: "Jmol" } });
       } else if (state.style3d === "ballstick") {
         state.viewer.setStyle(
           {},
           {
-            stick: { radius: 0.12, colorscheme: "Jmol" },
-            sphere: { scale: 0.28, colorscheme: "Jmol" },
+            stick: { radius: 0.12, opacity: hasActiveOutliers ? bgOp : 1.0, colorscheme: "Jmol" },
+            sphere: { scale: 0.28, opacity: hasActiveOutliers ? bgOp : 1.0, colorscheme: "Jmol" },
           }
         );
       } else if (state.style3d === "sphere") {
-        state.viewer.setStyle({}, { sphere: { colorscheme: "Jmol" } });
+        state.viewer.setStyle({}, { sphere: { opacity: hasActiveOutliers ? 0.35 : 1.0, colorscheme: "Jmol" } });
       } else if (state.style3d === "line") {
-        state.viewer.setStyle({}, { line: { linewidth: 2.2, colorscheme: "Jmol" } });
+        state.viewer.setStyle({}, { line: { linewidth: 2.2, opacity: hasActiveOutliers ? bgOp : 1.0, colorscheme: "Jmol" } });
       }
     }
 
@@ -1804,8 +1816,9 @@
       });
     }
 
-    // Highlight anomalous covalent bonds (short & long) with cylinders, endpoint halos, and midpoint length labels
-    if (state.showBondOutliers3D && state.parsedMol && state.parsedMol.bondOutliers.length > 0) {
+    // Highlight anomalous covalent bonds (short & long) with unmistakable end-to-end thick continuous
+    // cylinders + outer glow sheath + clean endpoint caps + midpoint length labels
+    if (hasActiveOutliers) {
       const outs = state.parsedMol.bondOutliers;
       const pm = state.parsedMol;
       const MAX_AUTO_LABELS = 15;
@@ -1815,34 +1828,62 @@
         if (!au || !av) return;
         const isFoc = state.selectedOutlierKey === o.key;
         const isLong = o.kind === "long";
-        const col = isFoc ? (isLong ? "#fde047" : "#f472b6") : (isLong ? "#f59e0b" : "#ec4899");
+        const coreCol = isFoc ? "#fff34f" : (isLong ? "#ff1e56" : "#e879f9");
+        const glowCol = isFoc ? (isLong ? "#ff1e56" : "#d946ef") : (isLong ? "#ff4d6d" : "#f0abfc");
+        const coreR = isFoc ? 0.36 : 0.28;
+        const glowR = isFoc ? 0.56 : 0.44;
+
+        // 1. Thick opaque continuous core cylinder along the exact bond segment (au -> av)
         state.viewer.addCylinder({
           start: { x: au.x, y: au.y, z: au.z },
           end: { x: av.x, y: av.y, z: av.z },
-          radius: isFoc ? 0.24 : 0.17,
+          radius: coreR,
           fromCap: 1,
           toCap: 1,
-          color: col,
-          opacity: isFoc ? 0.98 : 0.88,
+          color: coreCol,
+          opacity: 1.0,
           clickable: true,
           callback: () => focusBondOutlier(o.key),
         });
-        state.viewer.addStyle(
-          { index: [o.u - 1, o.v - 1] },
-          { sphere: { radius: isFoc ? 0.44 : 0.34, color: col, opacity: isFoc ? 0.85 : 0.68 } }
-        );
+        // 2. Continuous translucent outer glow sheath along the entire bond segment
+        state.viewer.addCylinder({
+          start: { x: au.x, y: au.y, z: au.z },
+          end: { x: av.x, y: av.y, z: av.z },
+          radius: glowR,
+          fromCap: 1,
+          toCap: 1,
+          color: glowCol,
+          opacity: isFoc ? 0.42 : 0.30,
+        });
+        // 3. Clean matching joint spheres at the two endpoints so the bond reads as one continuous highlighted rod
+        state.viewer.addSphere({
+          center: { x: au.x, y: au.y, z: au.z },
+          radius: coreR * 1.15,
+          color: coreCol,
+          opacity: 1.0,
+        });
+        state.viewer.addSphere({
+          center: { x: av.x, y: av.y, z: av.z },
+          radius: coreR * 1.15,
+          color: coreCol,
+          opacity: 1.0,
+        });
+
         if (isFoc || oIdx < MAX_AUTO_LABELS) {
           const mx = (au.x + av.x) / 2;
           const my = (au.y + av.y) / 2;
           const mz = (au.z + av.z) / 2;
-          state.viewer.addLabel(`${o.dist.toFixed(2)} Å (${o.kind})`, {
+          const lbl = isFoc
+            ? `★ ${o.dist.toFixed(2)} Å (${o.kind.toUpperCase()})`
+            : `${o.dist.toFixed(2)} Å (${o.kind})`;
+          state.viewer.addLabel(lbl, {
             position: { x: mx, y: my, z: mz },
-            backgroundColor: isLong ? "#451a03" : "#500724",
-            backgroundOpacity: 0.92,
-            borderColor: col,
-            borderThickness: isFoc ? 2.0 : 1.2,
-            fontColor: isLong ? "#fde68a" : "#fbcfe8",
-            fontSize: isFoc ? 12 : 11,
+            backgroundColor: isFoc ? "#18181b" : (isLong ? "#4c0519" : "#3b0764"),
+            backgroundOpacity: 0.94,
+            borderColor: coreCol,
+            borderThickness: isFoc ? 2.4 : 1.5,
+            fontColor: isFoc ? "#fef08a" : (isLong ? "#fecdd3" : "#f5d0fe"),
+            fontSize: isFoc ? 13 : 11.5,
             inFront: true,
           });
         }
@@ -1972,11 +2013,18 @@
     return parts.join("");
   }
 
+  function getTrainingFlag(inst, copyIdx, modelNum) {
+    if (!inst || !inst.training_flags) return null;
+    const key = `${copyIdx}:${modelNum || "1"}`;
+    return inst.training_flags[key] || null;
+  }
+
   function populateCopySelector(inst, activeCopyIdx) {
     const sel = $("copy-select");
     if (!sel) return;
     sel.innerHTML = "";
     const nCopies = inst.n_copies || 1;
+    const nModels = inst.n_models || 1;
     const defIdx = inst.default_copy_idx ?? 0;
     const copiesVaryCtx = Array.isArray(inst.pdb_binding_partners);
     if (nCopies > 1 && Array.isArray(inst.copies_meta) && inst.copies_meta.length === nCopies) {
@@ -1986,6 +2034,8 @@
         const chStr = (cm.ch || []).join(",");
         const tags = [];
         if (ci === defIdx || cm.def) tags.push("default");
+        const tf = nModels === 1 ? getTrainingFlag(inst, ci, "1") : null;
+        if (tf && tf.label) tags.push(tf.label);
         if (copiesVaryCtx && Array.isArray(cm.bp)) {
           tags.push(formatPartnersShort(cm.bp, Boolean(inst.covalent_to_receptor)));
         }
@@ -2024,9 +2074,13 @@
     modelNums.forEach((mn, mi) => {
       const opt = document.createElement("option");
       opt.value = String(mi);
+      const notes = [];
+      const tf = getTrainingFlag(inst, copyIdx, mn);
+      if (tf && tf.label) notes.push(tf.label);
       const missCnt = missSum[`${copyIdx}:${mn}`];
-      const missSuffix = missCnt ? ` (missing ${missCnt} atoms)` : "";
-      opt.textContent = nModels > 1 ? `Model ${mn} / ${nModels}${missSuffix}` : `Model ${mn} / 1`;
+      if (missCnt) notes.push(`missing ${missCnt} atoms`);
+      const suffix = notes.length ? ` (${notes.join(", ")})` : "";
+      opt.textContent = nModels > 1 ? `Model ${mn} / ${nModels}${suffix}` : `Model ${mn} / 1${suffix}`;
       sel.appendChild(opt);
     });
     sel.disabled = nModels <= 1;
@@ -2115,6 +2169,13 @@
       ? `<span class="active-model-pill" title="Deposited ensemble model ${escapeHtml(av.modelNum)} of ${av.nModels}">Model ${escapeHtml(av.modelNum)}/${av.nModels}</span>`
       : `<span class="active-model-pill">Model ${escapeHtml(av.modelNum)}/1</span>`;
 
+    const trainingFlagPillHtml = av.trainingFlag
+      ? `<span class="badge-training-bad" title="Explicit curator flag scoped strictly to ${escapeHtml(inst.pdb_id)} · Ch ${escapeHtml(dispChStr)} · Model ${escapeHtml(av.modelNum)}/${av.nModels}">${escapeHtml(av.trainingFlag.label)}</span>`
+      : "";
+    const trainingFlagBannerHtml = av.trainingFlag
+      ? `<div class="training-flag-banner"><b>Curator Flag &mdash; ${escapeHtml(av.trainingFlag.label)}</b> (${escapeHtml(inst.pdb_id)} &middot; Ch ${escapeHtml(dispChStr)} &middot; Model ${escapeHtml(av.modelNum)}/${av.nModels}): ${escapeHtml(av.trainingFlag.reason)}</div>`
+      : "";
+
     const curationHtml = inst.curation_override
       ? `<div class="curation-override-note"><b>Curated Topology / Default Provenance${inst.raw_ccd_id ? ` (Raw PDB CCD ${escapeHtml(inst.raw_ccd_id)})` : ""}:</b> ${escapeHtml(inst.curation_override)}</div>`
       : "";
@@ -2151,11 +2212,12 @@
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;flex-wrap:wrap">
         <span style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">
           <b><a href="https://www.rcsb.org/structure/${inst.pdb_id}" target="_blank" rel="noopener">${inst.pdb_id}</a></b>
-          ${copyPillHtml}${modelPillHtml}${avgFlagHtml}${metalFlagHtml}
+          ${copyPillHtml}${modelPillHtml}${trainingFlagPillHtml}${avgFlagHtml}${metalFlagHtml}
           <span>&middot; ${escapeHtml(inst.method)} &middot; Res: ${resTxt} &middot; ${escapeHtml(inst.release_date || "")}</span>
         </span>
         <span>${ctxHtml}</span>
       </div>
+      ${trainingFlagBannerHtml}
       ${missingHtml}
       ${curationHtml}
       ${sibHtml}
@@ -2312,6 +2374,7 @@
       covalent_to_receptor: baseCopy.covalent_to_receptor,
       mean_bfactor: baseCopy.mean_bfactor,
       missingAtoms,
+      trainingFlag: getTrainingFlag(inst, safeCopyIdx, modelNum),
     };
     renderResolvedActiveView(av, inst, { keepAtomSelection });
   }
@@ -3033,7 +3096,10 @@
       const missingTag = av.missingAtoms && av.missingAtoms.length > 0
         ? `\n>  <MISSING_ATOMS_NOTE>\nDeposited Model ${av.modelNum} omits ${av.missingAtoms.length} heavy atoms relative to Model 1: ${av.missingAtoms.join(",")}\n`
         : "";
-      const sdf = `${av.mol_block}\n>  <GROUP_ID>\n${det.id}\n\n>  <PDB_ID>\n${av.pdb_id}\n\n>  <COPY_INDEX>\n${av.copyIdx + 1} of ${av.nCopies || 1}\n\n>  <CHAINS>\n${chList}\n\n>  <MODEL>\n${av.modelNum || "1"} of ${av.nModels || 1}\n\n>  <SMILES>\n${det.smiles}\n${missingTag}\n$$$$\n`;
+      const flagTag = av.trainingFlag
+        ? `\n>  <TRAINING_FLAG>\n${av.trainingFlag.label}\n\n>  <TRAINING_FLAG_REASON>\n${av.trainingFlag.reason}\n`
+        : "";
+      const sdf = `${av.mol_block}\n>  <GROUP_ID>\n${det.id}\n\n>  <PDB_ID>\n${av.pdb_id}\n\n>  <COPY_INDEX>\n${av.copyIdx + 1} of ${av.nCopies || 1}\n\n>  <CHAINS>\n${chList}\n\n>  <MODEL>\n${av.modelNum || "1"} of ${av.nModels || 1}\n\n>  <SMILES>\n${det.smiles}\n${flagTag}${missingTag}\n$$$$\n`;
       const fname = (av.nCopies > 1 || av.nModels > 1)
         ? `${det.id}_${av.pdb_id}_ch${chSlug}_model${av.modelNum || "1"}.sdf`
         : `${det.id}_${av.pdb_id}.sdf`;

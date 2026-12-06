@@ -1217,16 +1217,40 @@ input:focus, select:focus { outline: none; border-color: var(--blue); }
   pointer-events: none;
   stroke-linecap: round;
 }
-.outlier-2d-line.long { stroke: #f59e0b; stroke-width: 5.2; stroke-opacity: 0.78; }
-.outlier-2d-line.short { stroke: #ec4899; stroke-width: 5.2; stroke-opacity: 0.82; }
-.outlier-2d-line.focused { stroke-width: 7.4; stroke-opacity: 0.96; }
+.outlier-2d-line.long { stroke: #ff1e56; stroke-width: 5.8; stroke-opacity: 0.88; }
+.outlier-2d-line.short { stroke: #e879f9; stroke-width: 5.8; stroke-opacity: 0.88; }
+.outlier-2d-line.focused { stroke: #fff34f; stroke-width: 8.2; stroke-opacity: 0.98; }
 .outlier-2d-dot {
   pointer-events: none;
   fill: none;
   stroke-width: 2.2;
 }
-.outlier-2d-dot.long { stroke: #f59e0b; }
-.outlier-2d-dot.short { stroke: #ec4899; }
+.outlier-2d-dot.long { stroke: #ff1e56; }
+.outlier-2d-dot.short { stroke: #e879f9; }
+.badge-training-bad {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(220, 38, 38, 0.24);
+  color: #fecaca;
+  border: 1px solid rgba(248, 113, 113, 0.72);
+  font-size: 0.71rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.training-flag-banner {
+  margin-top: 4px;
+  padding: 6px 10px;
+  background: rgba(185, 28, 28, 0.16);
+  border: 1px solid rgba(248, 113, 113, 0.55);
+  border-radius: 6px;
+  color: #fecaca;
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+.training-flag-banner b { color: #fca5a5; }
 .curation-override-note {
   margin-top: 6px;
   padding: 6px 9px;

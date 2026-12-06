@@ -40,7 +40,7 @@
   "proposed_removal_graphs": 0,
   "manually_removed_count": 91,
   "nmr_average_companion_pdbs": 0,
-  "data_version": "20261206-1910",
+  "data_version": "20261206-2220",
   "metal_coordinated_graphs": 118,
   "metal_coordinated_instances": 132,
   "virtual_metal_ions_total": 174,
@@ -85,5 +85,17 @@
     "protein_bound": 2230,
     "dna_bound": 54,
     "rna_bound": 97
+  },
+  "curator_training_flags": {
+    "flagged_conformers": 21,
+    "scope": "conformer (PDB / AU copy / model) \u2014 explicit curator flags only, never graph-level or auto-applied",
+    "entries": {
+      "CP00778/2IAE": [
+        "copy 1 (Ch N) model 1 only; Ch M unflagged"
+      ],
+      "CP02688/2RMI": [
+        "copy 0 (Ch A) models 1..20 individually (20/20)"
+      ]
+    }
   }
 }
