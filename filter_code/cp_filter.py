@@ -1430,6 +1430,23 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
             val_sum[bu] += ov
             val_sum[bv] += ov
 
+        # Track consecutive residue pairs that already have an explicit _struct_conn 'covale' bond
+        # touching r1.C or r2.N (e.g. lactones MVA4.C-DSN5.OG in 7X9F, reduced amides RTY2.C6-PRO3.N
+        # in 1B6J/1CPI, thioamides BB9.CB-GLY/SER.N in 2XJI/2XJH) so heuristic sequential C->N linking
+        # never draws a spurious 2.4-2.9 A C-N bond on top of or blocking the true annotated link.
+        comp_set = set(comp_asims_sorted)
+        explicit_covale_pairs: dict[tuple[tuple[str, str], tuple[str, str]], list[tuple[str, str]]] = {}
+        for c in intra_small_conns:
+            if c["type"] != "covale" or c["a1"] not in comp_set or c["a2"] not in comp_set:
+                continue
+            for k1, k2 in (
+                ((c["a1"], c["s1"]), (c["a2"], c["s2"])),
+                ((c["auth_a1"], c["auth_s1"]), (c["auth_a2"], c["auth_s2"])),
+            ):
+                if k1[0] and k2[0]:
+                    explicit_covale_pairs.setdefault((k1, k2), []).append((c["at1"].upper(), c["at2"].upper()))
+                    explicit_covale_pairs.setdefault((k2, k1), []).append((c["at2"].upper(), c["at1"].upper()))
+
         # Sequential polymer bonds inside each polymer/branched subchain
         offset = 0
         for sc in sc_list:
@@ -1440,6 +1457,13 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
                     idx2_list = res_atom_indices[offset + k + 1]
                     r1 = res_meta_list[offset + k]
                     r2 = res_meta_list[offset + k + 1]
+                    # Check if _struct_conn already defines a covalent linkage between r1 and r2
+                    exp_links = (
+                        explicit_covale_pairs.get(((r1["asym_id"], r1["seq_key"]), (r2["asym_id"], r2["seq_key"])))
+                        or explicit_covale_pairs.get(((r1["auth_asym_id"], r1["auth_seq"]), (r2["auth_asym_id"], r2["auth_seq"])))
+                    )
+                    if exp_links and any(at1 == "C" or at2 == "N" for at1, at2 in exp_links):
+                        continue
                     # Check standard C -> N peptide bond first.
                     # Allow 0.85..2.90 A when sequence numbers are strictly consecutive and C-term OXT is absent
                     # (handles short bonds in averaged NMR / tight X-ray like 1NIL/2BR8 H and stretched bonds in 1XQ7/3BO7).
@@ -1452,7 +1476,10 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
                     bonded_seq = False
                     if c_idx is not None and n_idx is not None:
                         ac, an = atoms[c_idx], atoms[n_idx]
-                        if min_cn <= math.dist((ac.x, ac.y, ac.z), (an.x, an.y, an.z)) <= max_cn:
+                        d_cn = math.dist((ac.x, ac.y, ac.z), (an.x, an.y, an.z))
+                        if exp_links and d_cn > 1.75:
+                            continue
+                        if min_cn <= d_cn <= max_cn:
                             if (min(c_idx, n_idx), max(c_idx, n_idx)) not in bond_set:
                                 _add_bond(c_idx, n_idx, 1, False, inter_res=True)
                                 val_sum[c_idx] += 1
