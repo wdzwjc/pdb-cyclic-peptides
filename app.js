@@ -65,6 +65,30 @@
     selectedMetalIdx: null,   // 0-based index into inst.metals
     selectedOutlierKey: null, // "u-v" key of focused anomalous covalent bond
     parsedMol: null,          // parsed atoms, bonds, overlaps, bondOutliers & PDB labels for active instance
+    // Atlas-wide Structural Review & Corpus Term / Candidate Audit
+    structuralAudit: null,    // { summary, by_gid }
+    corpusAudit: null,        // { summary, candidate_category_meta, terms, candidates }
+    termById: new Map(),      // tid -> termObj
+    auditStatus: "all",       // all | new | existing | any_finding | clean_audit
+    auditReason: "all",
+    auditSeverity: "all",
+    auditEvidence: "all",
+    termFilter: "all",
+    matchingFindings: [],     // ordered flat array of matching finding objects across state.filtered
+    globalFindingPos: 0,
+    showAuditHighlight3D: true,
+    focusedFinding: null,
+    modalAuditFilter: "all",  // all | new | active_conf
+    workspaceMode: "atlas",   // atlas | corpus
+    wsTab: "candidates",      // candidates | terms
+    candSearch: "",
+    candCat: "all",
+    candPrio: "all",
+    candTerm: "all",
+    candVerdict: "all",
+    termSearch: "",
+    termCatFilter: "all",
+    candReviews: {},          // pdb_id -> { verdict: 'approve'|'defer'|'reject', note: string, updated: string }
   };
 
   // Non-covalent metal elements excluded from covalent bond-length outlier diagnostics
@@ -152,6 +176,55 @@
   };
 
   const STORAGE_KEY = "pdb_cp_atlas_manual_reviews_v1";
+  const CAND_STORAGE_KEY = "pdb_cp_candidate_reviews_v1";
+
+  function loadCandReviews() {
+    try {
+      const raw = localStorage.getItem(CAND_STORAGE_KEY);
+      if (raw) state.candReviews = JSON.parse(raw) || {};
+    } catch (_) {
+      state.candReviews = {};
+    }
+    updateCandReviewCountBadge();
+  }
+
+  function saveCandReviews() {
+    try {
+      localStorage.setItem(CAND_STORAGE_KEY, JSON.stringify(state.candReviews));
+    } catch (_) {}
+    updateCandReviewCountBadge();
+  }
+
+  function updateCandReviewCountBadge() {
+    const cnt = Object.values(state.candReviews).filter((r) => r && (r.verdict || r.note)).length;
+    const el = $("cand-review-count");
+    if (el) el.textContent = String(cnt);
+  }
+
+  function getCandReview(pdbId) {
+    return state.candReviews[pdbId] || { verdict: "", note: "" };
+  }
+
+  function setCandVerdict(pdbId, verdict) {
+    const cur = getCandReview(pdbId);
+    if (!verdict && !cur.note) {
+      delete state.candReviews[pdbId];
+    } else {
+      state.candReviews[pdbId] = { verdict: verdict || "", note: cur.note || "", updated: new Date().toISOString() };
+    }
+    saveCandReviews();
+    renderCandidatesWorkspace();
+  }
+
+  function setCandNote(pdbId, note) {
+    const cur = getCandReview(pdbId);
+    if (!note && !cur.verdict) {
+      delete state.candReviews[pdbId];
+    } else {
+      state.candReviews[pdbId] = { verdict: cur.verdict || "", note, updated: new Date().toISOString() };
+    }
+    saveCandReviews();
+  }
 
   function loadReviews() {
     try {
@@ -635,6 +708,112 @@
       });
       cycWrap.appendChild(row);
     }
+
+    populateAuditAndTermFilters();
+  }
+
+  function populateAuditAndTermFilters() {
+    // 1. Structural Audit Reason dropdown
+    const arSel = $("audit-reason-select");
+    if (arSel && state.structuralAudit && state.structuralAudit.summary) {
+      arSel.innerHTML = `<option value="all">All Issue Reasons</option>`;
+      const rMeta = state.structuralAudit.summary.reason_meta || {};
+      const rCountsNew = state.structuralAudit.summary.by_reason_newly_suspected || {};
+      const rCountsAll = state.structuralAudit.summary.by_reason_all || {};
+      const keys = Object.keys(rMeta).sort((a, b) => (rCountsNew[b] || 0) - (rCountsNew[a] || 0));
+      for (const rk of keys) {
+        const opt = document.createElement("option");
+        opt.value = rk;
+        opt.textContent = `${rMeta[rk].label} (${fmtInt(rCountsNew[rk] || 0)} new / ${fmtInt(rCountsAll[rk] || 0)} total)`;
+        arSel.appendChild(opt);
+      }
+      const nsCnt = state.structuralAudit.summary.affected_counts &&
+        state.structuralAudit.summary.affected_counts.newly_suspected &&
+        state.structuralAudit.summary.affected_counts.newly_suspected.graphs;
+      if (nsCnt != null && $("newly-suspected-count")) {
+        $("newly-suspected-count").textContent = fmtInt(nsCnt);
+      }
+    }
+
+    // 2. Evidenced PDB Corpus Terms dropdown + Candidate Workspace dropdowns
+    const tSel = $("term-select");
+    const candCatSel = $("cand-cat-select");
+    const candTermSel = $("cand-term-select");
+    if (state.corpusAudit) {
+      const terms = state.corpusAudit.terms || [];
+      state.termById.clear();
+      for (const t of terms) state.termById.set(t.id, t);
+
+      if (tSel) {
+        tSel.innerHTML = `<option value="all">All Evidenced PDB Terms (${terms.filter((t) => !t.is_confounder).length} families)</option>`;
+        const posTerms = terms
+          .filter((t) => !t.is_confounder && (t.counts.confirmed_atlas_graphs || 0) > 0)
+          .sort((a, b) => b.counts.confirmed_atlas_graphs - a.counts.confirmed_atlas_graphs);
+        for (const t of posTerms) {
+          const opt = document.createElement("option");
+          opt.value = t.id;
+          opt.textContent = `${t.label} (${fmtInt(t.counts.confirmed_atlas_graphs)} graphs)`;
+          tSel.appendChild(opt);
+        }
+      }
+
+      if (candCatSel) {
+        const cands = state.corpusAudit.candidates || [];
+        const catMeta = state.corpusAudit.candidate_category_meta || {};
+        const catCounts = state.corpusAudit.summary.candidate_counts_by_category || {};
+        candCatSel.innerHTML = `<option value="all">All Candidate Categories (${cands.length})</option>`;
+        for (const [ck, cm] of Object.entries(catMeta)) {
+          const opt = document.createElement("option");
+          opt.value = ck;
+          opt.textContent = `${cm.label} (${catCounts[ck] || 0})`;
+          candCatSel.appendChild(opt);
+        }
+        if ($("candidate-total-count")) $("candidate-total-count").textContent = String(cands.length);
+        if ($("ws-cand-tab-count")) $("ws-cand-tab-count").textContent = String(cands.length);
+      }
+
+      if (candTermSel) {
+        candTermSel.innerHTML = `<option value="all">All Matched Terms</option>`;
+        const posCandTerms = terms
+          .filter((t) => !t.is_confounder && (t.counts.candidate_review_pdbs || 0) > 0)
+          .sort((a, b) => b.counts.candidate_review_pdbs - a.counts.candidate_review_pdbs);
+        for (const t of posCandTerms) {
+          const opt = document.createElement("option");
+          opt.value = t.id;
+          opt.textContent = `${t.label} (${t.counts.candidate_review_pdbs})`;
+          candTermSel.appendChild(opt);
+        }
+      }
+
+      const notesBox = $("corpus-schema-notes");
+      if (notesBox && Array.isArray(state.corpusAudit.summary.key_schema_findings)) {
+        notesBox.innerHTML = state.corpusAudit.summary.key_schema_findings
+          .map((s, idx) => `<div class="schema-note-item"><b>Audit Finding ${idx + 1}:</b> ${escapeHtml(s)}</div>`)
+          .join("");
+      }
+    }
+  }
+
+  function hasActiveAuditFilters() {
+    return (
+      state.auditStatus !== "all" ||
+      state.auditReason !== "all" ||
+      state.auditSeverity !== "all" ||
+      state.auditEvidence !== "all"
+    );
+  }
+
+  function matchesAuditFindingPredicate(f) {
+    if (!f) return false;
+    if (state.auditStatus === "new" && f.status !== "new") return false;
+    if (state.auditStatus === "existing" && f.status !== "existing_annotation") return false;
+    if (state.auditStatus === "clean_audit") return false;
+    if (state.auditReason !== "all" && f.reason !== state.auditReason) return false;
+    if (state.auditSeverity !== "all" && f.severity !== state.auditSeverity) return false;
+    if (state.auditEvidence !== "all" && !(Array.isArray(f.ev_tags) && f.ev_tags.includes(state.auditEvidence))) {
+      return false;
+    }
+    return true;
   }
 
   function applyFilters() {
@@ -707,6 +886,29 @@
         if (!matchedAny) continue;
       }
 
+      // Evidenced PDB Corpus Term filter
+      if (state.termFilter !== "all") {
+        if (!Array.isArray(it.tm) || !it.tm.includes(state.termFilter)) continue;
+      }
+
+      // Atlas-wide Structural Audit filters (exact conformer-finding conjunction)
+      if (hasActiveAuditFilters()) {
+        if (state.auditStatus === "clean_audit") {
+          if ((it.af_n || 0) > 0 || (it.af_e || 0) > 0) continue;
+        } else if (state.structuralAudit && state.structuralAudit.by_gid) {
+          const flist = state.structuralAudit.by_gid[it.id] || [];
+          if (!flist.some(matchesAuditFindingPredicate)) continue;
+        } else {
+          // Fast fallback using index summary keys
+          if (state.auditStatus === "new" && !(it.af_n > 0)) continue;
+          if (state.auditStatus === "existing" && !(it.af_e > 0)) continue;
+          if (state.auditStatus === "any_finding" && !((it.af_n || 0) + (it.af_e || 0) > 0)) continue;
+          if (state.auditReason !== "all" && !(it.af_r && it.af_r.includes(state.auditReason))) continue;
+          if (state.auditSeverity !== "all" && it.af_asev !== state.auditSeverity && it.af_sev !== state.auditSeverity) continue;
+          if (state.auditEvidence !== "all" && !(it.af_ev && it.af_ev.includes(state.auditEvidence))) continue;
+        }
+      }
+
       if (q) {
         const hay = it._search;
         if (!hay.includes(q)) continue;
@@ -744,6 +946,58 @@
     }
 
     state.filtered = out;
+    rebuildMatchingFindingsList();
+  }
+
+  function rebuildMatchingFindingsList() {
+    const list = [];
+    if (state.structuralAudit && state.structuralAudit.by_gid && state.auditStatus !== "clean_audit") {
+      for (const it of state.filtered) {
+        const flist = state.structuralAudit.by_gid[it.id] || [];
+        for (const f of flist) {
+          if (matchesAuditFindingPredicate(f)) {
+            list.push(f);
+          }
+        }
+      }
+    }
+    state.matchingFindings = list;
+    if (state.globalFindingPos >= list.length) {
+      state.globalFindingPos = 0;
+    }
+    syncAuditButtonsAndNav();
+  }
+
+  function syncAuditButtonsAndNav() {
+    const isNewOnly =
+      state.auditStatus === "new" &&
+      state.auditReason === "all" &&
+      state.auditSeverity === "all" &&
+      state.auditEvidence === "all";
+    const btnNs = $("btn-newly-suspected");
+    if (btnNs) btnNs.classList.toggle("active", state.auditStatus === "new");
+    const chipNs = document.querySelector(`.chip[data-preset="newly_suspected"]`);
+    if (chipNs) chipNs.classList.toggle("active", isNewOnly);
+
+    const navBar = $("findings-nav-bar");
+    if (!navBar) return;
+    const showNav = hasActiveAuditFilters() && state.auditStatus !== "clean_audit";
+    navBar.classList.toggle("hidden", !showNav);
+    if (!showNav) return;
+
+    const totalF = state.matchingFindings.length;
+    const totalG = state.filtered.length;
+    const sumEl = $("findings-nav-summary");
+    if (sumEl) {
+      sumEl.innerHTML = `Matching <b>${fmtInt(totalF)}</b> conformer-scoped finding${totalF === 1 ? "" : "s"} across <b>${fmtInt(totalG)}</b> 2D graph${totalG === 1 ? "" : "s"} <span style="color:var(--text-muted)">(audited 3,022 graphs &middot; 3,922 PDBs &middot; 6,745 copies &middot; 25,312 conformers; 0 skipped/failed)</span>`;
+    }
+    const posEl = $("finding-global-pos");
+    if (posEl) {
+      posEl.textContent = totalF > 0 ? `Finding ${fmtInt(state.globalFindingPos + 1)} / ${fmtInt(totalF)}` : "0 findings";
+    }
+    if ($("btn-finding-prev-global")) $("btn-finding-prev-global").disabled = totalF <= 1;
+    if ($("btn-finding-next-global")) $("btn-finding-next-global").disabled = totalF <= 1;
+    if ($("btn-finding-open-cur")) $("btn-finding-open-cur").disabled = totalF === 0;
   }
 
   function renderStatsAndHistogram() {
@@ -885,6 +1139,15 @@
         }
         if (it.met && it.met.length > 0) {
           diagPills.push(`<span class="badge badge-metal" title="Non-covalent coordinated metal ion(s) rendered as clickable virtual spheres in 3D (2D graph unchanged)">Virtual Metal: ${escapeHtml(it.met.join(", "))}</span>`);
+        }
+        if ((it.af_n || 0) > 0) {
+          diagPills.push(`<span class="badge badge-audit-new" title="Newly suspected structural/data findings across deposited PDBs/copies/models (click card to inspect)">NEW SUSPECTED: ${it.af_n}</span>`);
+        } else if ((it.af_e || 0) > 0 && hasActiveAuditFilters()) {
+          diagPills.push(`<span class="badge badge-audit-existing" title="Previously documented annotation(s)">EXISTING ANNOT: ${it.af_e}</span>`);
+        }
+        if (state.termFilter !== "all" && state.termById.has(state.termFilter)) {
+          const tObj = state.termById.get(state.termFilter);
+          diagPills.push(`<span class="badge badge-term" title="Matched evidenced PDB corpus term">${escapeHtml(tObj.label.slice(0, 28))}</span>`);
         }
 
         const cachedChunk = state.svgCache.get(it.sc);
@@ -1317,6 +1580,51 @@
       if (hitLayer) svgEl.insertBefore(outLayer, hitLayer);
       else svgEl.appendChild(outLayer);
     }
+
+    // Linked 2D Structural Audit Finding Highlight Overlay
+    const oldAuditLayer = svgEl.querySelector(".audit-2d-layer");
+    if (oldAuditLayer) oldAuditLayer.remove();
+
+    if (state.showAuditHighlight3D && state.focusedFinding && det && Array.isArray(det.a2d)) {
+      const f = state.focusedFinding;
+      const n2d = Math.floor(det.a2d.length / 2);
+      const map2d = av && Array.isArray(av.map2d) && av.map2d.length === n2d ? av.map2d : null;
+      const serialTo2d = new Map();
+      for (let i = 0; i < n2d; i++) {
+        const ser = map2d ? map2d[i] : i + 1;
+        if (ser > 0) serialTo2d.set(ser, [det.a2d[2 * i], det.a2d[2 * i + 1]]);
+      }
+      const ns = "http://www.w3.org/2000/svg";
+      const auditLayer = document.createElementNS(ns, "g");
+      auditLayer.setAttribute("class", "audit-2d-layer");
+      const hlKind = f.hl_kind || "bond_gap";
+
+      for (const [u, v] of f.bonds || []) {
+        const p1 = serialTo2d.get(u);
+        const p2 = serialTo2d.get(v);
+        if (!p1 || !p2) continue;
+        const ln = document.createElementNS(ns, "line");
+        ln.setAttribute("class", `audit-2d-line ${hlKind}`);
+        ln.setAttribute("x1", String(p1[0]));
+        ln.setAttribute("y1", String(p1[1]));
+        ln.setAttribute("x2", String(p2[0]));
+        ln.setAttribute("y2", String(p2[1]));
+        auditLayer.appendChild(ln);
+      }
+      for (const ser of f.atoms || []) {
+        const pt = serialTo2d.get(ser);
+        if (!pt) continue;
+        const ring = document.createElementNS(ns, "circle");
+        ring.setAttribute("class", `audit-2d-ring-outer ${hlKind}`);
+        ring.setAttribute("cx", String(pt[0]));
+        ring.setAttribute("cy", String(pt[1]));
+        ring.setAttribute("r", "9.6");
+        auditLayer.appendChild(ring);
+      }
+      const hitLayer = svgEl.querySelector(".atom-hit-layer");
+      if (hitLayer) svgEl.insertBefore(auditLayer, hitLayer);
+      else svgEl.appendChild(auditLayer);
+    }
   }
 
   function renderAtomInspector() {
@@ -1692,10 +2000,14 @@
       state.parsedMol &&
       state.parsedMol.bondOutliers.length > 0;
     const hasFocusedOutlier = hasActiveOutliers && Boolean(state.selectedOutlierKey);
-    // When Bond Outliers overlay is ON, soften background sticks so crowded atoms never hide the highlighted bond segment
-    const bgOp = hasFocusedOutlier ? 0.34 : hasActiveOutliers ? 0.50 : 0.72;
-    const ringOp = hasFocusedOutlier ? 0.42 : hasActiveOutliers ? 0.62 : 1.0;
-    const ringStickR = hasActiveOutliers ? 0.14 : (state.boldRing ? 0.30 : 0.25);
+    const hasFocusedAudit =
+      state.showAuditHighlight3D &&
+      Boolean(state.focusedFinding) &&
+      Boolean(state.parsedMol);
+    // When Bond Outliers or Audit Highlight overlay is ON, soften background sticks so crowded atoms never hide the highlighted region
+    const bgOp = (hasFocusedOutlier || hasFocusedAudit) ? 0.34 : hasActiveOutliers ? 0.50 : 0.72;
+    const ringOp = (hasFocusedOutlier || hasFocusedAudit) ? 0.44 : hasActiveOutliers ? 0.62 : 1.0;
+    const ringStickR = (hasActiveOutliers || hasFocusedAudit) ? 0.14 : (state.boldRing ? 0.30 : 0.25);
 
     if (useRingHighlight) {
       // Dim non-ring side chains so the macrocycle ring pops out unmistakably in 3D
@@ -1889,6 +2201,84 @@
           });
         }
       });
+    }
+
+    // Render Linked 3D Highlight for Focused Structural Audit Finding (color-matched to .audit-legend)
+    if (hasFocusedAudit) {
+      const f = state.focusedFinding;
+      const pm = state.parsedMol;
+      const hlKind = f.hl_kind || "bond_gap";
+      const PALETTE = {
+        bond_gap:     { core: "#fff34f", glow: "#ff1e56", bg: "#4c0519", fg: "#fef08a", dashed: false },
+        bond_outlier: { core: "#fff34f", glow: "#ff1e56", bg: "#4c0519", fg: "#fef08a", dashed: false },
+        clash:        { core: "#ff5722", glow: "#fb923c", bg: "#431407", fg: "#ffedd5", dashed: true  },
+        chirality:    { core: "#c084fc", glow: "#9333ea", bg: "#3b0764", fg: "#f3e8ff", dashed: false },
+        distortion:   { core: "#c084fc", glow: "#9333ea", bg: "#3b0764", fg: "#f3e8ff", dashed: false },
+        missing_occ:  { core: "#facc15", glow: "#ca8a04", bg: "#422006", fg: "#fef9c3", dashed: false },
+        metadata:     { core: "#38bdf8", glow: "#0284c7", bg: "#082f49", fg: "#e0f2fe", dashed: true  },
+      };
+      const pal = PALETTE[hlKind] || PALETTE.bond_gap;
+
+      for (const [u, v] of f.bonds || []) {
+        const au = pm.atoms[u];
+        const avAt = pm.atoms[v];
+        if (!au || !avAt) continue;
+        state.viewer.addCylinder({
+          start: { x: au.x, y: au.y, z: au.z },
+          end: { x: avAt.x, y: avAt.y, z: avAt.z },
+          radius: pal.dashed ? 0.24 : 0.36,
+          dashed: pal.dashed,
+          dashLength: 0.22,
+          gapLength: 0.14,
+          fromCap: 1,
+          toCap: 1,
+          color: pal.core,
+          opacity: 1.0,
+        });
+        state.viewer.addCylinder({
+          start: { x: au.x, y: au.y, z: au.z },
+          end: { x: avAt.x, y: avAt.y, z: avAt.z },
+          radius: 0.56,
+          fromCap: 1,
+          toCap: 1,
+          color: pal.glow,
+          opacity: 0.34,
+        });
+      }
+
+      const validAtoms = [];
+      for (const ser of f.atoms || []) {
+        const aObj = pm.atoms[ser];
+        if (!aObj) continue;
+        validAtoms.push(aObj);
+        state.viewer.addSphere({
+          center: { x: aObj.x, y: aObj.y, z: aObj.z },
+          radius: (f.atoms.length > 8) ? 0.42 : 0.52,
+          color: pal.core,
+          opacity: 0.92,
+        });
+      }
+
+      if (validAtoms.length > 0) {
+        let cx = 0, cy = 0, cz = 0;
+        for (const aObj of validAtoms) {
+          cx += aObj.x; cy += aObj.y; cz += aObj.z;
+        }
+        cx /= validAtoms.length; cy /= validAtoms.length; cz /= validAtoms.length;
+        const rMeta = (state.structuralAudit && state.structuralAudit.summary && state.structuralAudit.summary.reason_meta) || {};
+        const rShort = (rMeta[f.reason] && rMeta[f.reason].label) || f.reason;
+        state.viewer.addLabel(`★ ${f.region} · ${rShort}`, {
+          position: { x: cx, y: cy, z: cz },
+          screenOffset: { x: 14, y: -26 },
+          backgroundColor: pal.bg,
+          backgroundOpacity: 0.94,
+          borderColor: pal.core,
+          borderThickness: 2.2,
+          fontColor: pal.fg,
+          fontSize: 12,
+          inFront: true,
+        });
+      }
     }
 
     state.viewer.render();
@@ -2104,13 +2494,272 @@
     if (nextBtn) nextBtn.disabled = nModels <= 1 || activeModelIdx >= nModels - 1;
   }
 
-  function renderResolvedActiveView(av, inst, { keepAtomSelection = false } = {}) {
+  function findingAppliesToActiveConformer(f, instIdx, copyIdx, modelNum, nModels) {
+    if (!f) return false;
+    if (f.inst_idx !== instIdx || f.copy_idx !== copyIdx) return false;
+    if (f.n_models_hit >= nModels) return true;
+    if (f.focus_model === modelNum) return true;
+    if (Array.isArray(f.models) && f.models.includes(modelNum)) return true;
+    return false;
+  }
+
+  function renderAuditFindingsPanel() {
+    const panel = $("audit-findings-panel");
+    const det = state.currentDetail;
+    const auditBtn = $("btn-audit-3d");
+    if (!panel || !det) return;
+
+    const allFindings = (state.structuralAudit && state.structuralAudit.by_gid && state.structuralAudit.by_gid[det.id]) || [];
+    if (auditBtn) {
+      auditBtn.textContent = allFindings.length > 0 ? `Audit (${allFindings.length})` : "Audit";
+      auditBtn.classList.toggle("active", state.showAuditHighlight3D && Boolean(state.focusedFinding));
+      auditBtn.disabled = allFindings.length === 0;
+    }
+
+    if (allFindings.length === 0) {
+      panel.classList.add("hidden");
+      panel.innerHTML = "";
+      return;
+    }
+
+    panel.classList.remove("hidden");
+    const av = getActiveView();
+    const curInstIdx = state.currentInstIdx;
+    const curCopyIdx = av ? av.copyIdx : 0;
+    const curModelNum = av ? av.modelNum : "1";
+    const curNModels = av ? av.nModels : 1;
+
+    const nNew = allFindings.filter((f) => f.status === "new").length;
+    const nEx = allFindings.length - nNew;
+    const activeConfFindings = allFindings.filter((f) =>
+      findingAppliesToActiveConformer(f, curInstIdx, curCopyIdx, curModelNum, curNModels)
+    );
+
+    let shown = allFindings;
+    if (state.modalAuditFilter === "new") {
+      shown = allFindings.filter((f) => f.status === "new");
+    } else if (state.modalAuditFilter === "active_conf") {
+      shown = activeConfFindings;
+    }
+
+    const rMeta = (state.structuralAudit && state.structuralAudit.summary && state.structuralAudit.summary.reason_meta) || {};
+    const evMeta = (state.structuralAudit && state.structuralAudit.summary && state.structuralAudit.summary.evidence_meta) || {};
+
+    const curIdxInAll = state.focusedFinding
+      ? allFindings.findIndex((f) => f.fid === state.focusedFinding.fid)
+      : -1;
+
+    const rowsHtml = shown.length === 0
+      ? `<div class="bond-outliers-clean">No findings in this sub-filter (${escapeHtml(state.modalAuditFilter)}). Switch filter tab above to view all ${allFindings.length} finding(s) on ${escapeHtml(det.id)}.</div>`
+      : shown
+          .map((f) => {
+            const isFoc = Boolean(state.focusedFinding && state.focusedFinding.fid === f.fid);
+            const rLabel = (rMeta[f.reason] && rMeta[f.reason].label) || f.reason;
+            const statusBadge = f.status === "new"
+              ? `<span class="af-status-new">NEWLY SUSPECTED</span>`
+              : `<span class="af-status-existing" title="${escapeHtml(f.existing_note || "Covered by existing annotation")}">EXISTING ANNOT</span>`;
+            const chStr = (f.chains || []).join(",");
+            const copyPart = f.n_copies > 1 ? `Copy ${f.copy_idx + 1}/${f.n_copies} (Ch ${chStr})` : `Ch ${chStr}`;
+            const modPart = f.n_models > 1
+              ? (f.n_models_hit === f.n_models
+                  ? `All ${f.n_models} models (focus M${f.focus_model})`
+                  : `${f.n_models_hit}/${f.n_models} models (focus M${f.focus_model})`)
+              : `Model 1`;
+            const evPills = (f.ev_tags || [])
+              .map((et) => `<span class="af-ev-pill" title="${escapeHtml(evMeta[et] || et)}">${escapeHtml(evMeta[et] || et)}</span>`)
+              .join("");
+            const modelChips =
+              f.n_models > 1 && Array.isArray(f.models) && f.models.length > 1
+                ? f.models
+                    .filter((m) => m !== "...")
+                    .slice(0, 6)
+                    .map((mn) => `<button class="af-model-chip" data-fid="${escapeHtml(f.fid)}" data-mnum="${escapeHtml(mn)}" type="button" title="Jump directly to Model ${escapeHtml(mn)}">M${escapeHtml(mn)}</button>`)
+                    .join("")
+                : "";
+            const exNoteHtml = f.existing_note
+              ? `<div style="color:#93c5fd;font-size:0.69rem;margin-top:2px"><b>Prior annotation:</b> ${escapeHtml(f.existing_note)}</div>`
+              : "";
+            return `
+              <div class="audit-finding-card sev-${escapeHtml(f.severity)}${isFoc ? " focused" : ""}" data-fid="${escapeHtml(f.fid)}">
+                <div class="af-header">
+                  <div class="af-badges">
+                    ${statusBadge}
+                    <span class="af-sev ${escapeHtml(f.severity)}">${escapeHtml(f.severity)}</span>
+                    <b>${escapeHtml(rLabel)}</b>
+                  </div>
+                  <span class="af-scope">${escapeHtml(f.pdb)} &middot; ${escapeHtml(copyPart)} &middot; ${escapeHtml(modPart)}</span>
+                </div>
+                <div class="af-region">Target: ${escapeHtml(f.region)}</div>
+                <div class="af-summary">${escapeHtml(f.summary)}</div>
+                ${exNoteHtml}
+                <div class="af-ev-row">
+                  <span><b>Evidence:</b></span>
+                  ${evPills}
+                  <span>${escapeHtml(f.ev_text)}</span>
+                  ${modelChips}
+                </div>
+              </div>
+            `;
+          })
+          .join("");
+
+    panel.innerHTML = `
+      <div class="audit-panel-top">
+        <div class="audit-panel-title">
+          <span>Structural Review Findings (${allFindings.length}: <b>${nNew} new</b>, ${nEx} existing)</span>
+          <button class="mini-chip ${state.modalAuditFilter === "all" ? "active" : ""}" data-mafilter="all" type="button">All (${allFindings.length})</button>
+          <button class="mini-chip ${state.modalAuditFilter === "new" ? "active" : ""}" data-mafilter="new" type="button">Newly Suspected (${nNew})</button>
+          <button class="mini-chip ${state.modalAuditFilter === "active_conf" ? "active" : ""}" data-mafilter="active_conf" type="button">Active Conformer (${activeConfFindings.length})</button>
+        </div>
+        <div class="audit-panel-nav">
+          <button id="btn-modal-finding-prev" class="btn-mini" type="button" title="Previous finding (Shortcut: [)">&lsaquo; Prev Finding</button>
+          <span style="font-family:'JetBrains Mono',monospace;font-size:0.71rem;color:var(--text-muted)">${curIdxInAll >= 0 ? `${curIdxInAll + 1}/${allFindings.length}` : "click finding"}</span>
+          <button id="btn-modal-finding-next" class="btn-mini" type="button" title="Next finding (Shortcut: ])">Next Finding &rsaquo;</button>
+          ${state.focusedFinding ? `<button id="btn-modal-finding-clear" class="btn-mini" type="button">Clear Highlight</button>` : ""}
+        </div>
+      </div>
+      <div class="audit-legend" aria-label="2D and 3D Highlight Legend">
+        <span class="audit-legend-title">2D + 3D Legend:</span>
+        <span class="legend-item"><span class="legend-swatch sw-bond-gap"></span>Bond Gap / Outlier</span>
+        <span class="legend-item"><span class="legend-swatch sw-clash"></span>Steric Clash / Overlap (dashed)</span>
+        <span class="legend-item"><span class="legend-swatch sw-chirality"></span>Chirality / Angle / Twisted &omega;</span>
+        <span class="legend-item"><span class="legend-swatch sw-missing"></span>Truncated / Zero-Occ Region</span>
+        <span class="legend-item"><span class="legend-swatch sw-meta"></span>Missing _struct_conn</span>
+      </div>
+      <div class="audit-findings-list">${rowsHtml}</div>
+    `;
+
+    for (const mb of panel.querySelectorAll("[data-mafilter]")) {
+      mb.addEventListener("click", () => {
+        state.modalAuditFilter = mb.dataset.mafilter;
+        renderAuditFindingsPanel();
+      });
+    }
+    for (const card of panel.querySelectorAll(".audit-finding-card")) {
+      card.addEventListener("click", (e) => {
+        if (e.target.closest(".af-model-chip")) return;
+        const fid = card.dataset.fid;
+        const fObj = allFindings.find((x) => x.fid === fid);
+        if (fObj) navigateToFinding(fObj);
+      });
+    }
+    for (const mc of panel.querySelectorAll(".af-model-chip")) {
+      mc.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const fid = mc.dataset.fid;
+        const mnum = mc.dataset.mnum;
+        const fObj = allFindings.find((x) => x.fid === fid);
+        if (fObj) navigateToFinding({ ...fObj, focus_model: mnum });
+      });
+    }
+    const prevFBtn = $("btn-modal-finding-prev");
+    const nextFBtn = $("btn-modal-finding-next");
+    if (prevFBtn) prevFBtn.addEventListener("click", () => stepModalFinding(-1));
+    if (nextFBtn) nextFBtn.addEventListener("click", () => stepModalFinding(1));
+    const clrBtn = $("btn-modal-finding-clear");
+    if (clrBtn) {
+      clrBtn.addEventListener("click", () => {
+        state.focusedFinding = null;
+        sync2DAtomHighlight();
+        apply3DStyle();
+        renderAuditFindingsPanel();
+      });
+    }
+  }
+
+  async function navigateToFinding(f) {
+    if (!f) return;
+    state.showAuditHighlight3D = true;
+
+    // Sync globalFindingPos if this finding is in state.matchingFindings
+    const gIdx = state.matchingFindings.findIndex((x) => x.fid === f.fid);
+    if (gIdx >= 0) {
+      state.globalFindingPos = gIdx;
+      syncAuditButtonsAndNav();
+    }
+
+    if (state.workspaceMode !== "atlas") {
+      setWorkspaceMode("atlas");
+    }
+
+    const modalClosed = $("detail-modal").classList.contains("hidden");
+    if (modalClosed || !state.currentDetail || state.currentDetail.id !== f.gid) {
+      await openDetailModal(f.gid, { targetFinding: f });
+      return;
+    }
+
+    const det = state.currentDetail;
+    const inst = det.instances[f.inst_idx];
+    if (!inst) return;
+    const nModels = inst.n_models || 1;
+    const modelNums = Array.isArray(inst.model_nums) && inst.model_nums.length === nModels
+      ? inst.model_nums
+      : Array.from({ length: nModels }, (_, i) => String(i + 1));
+    const targetModelIdx = Math.max(0, modelNums.indexOf(String(f.focus_model)));
+
+    if (
+      state.currentInstIdx === f.inst_idx &&
+      state.currentCopyIdx === f.copy_idx &&
+      state.currentModelIdx === targetModelIdx &&
+      state.activeView
+    ) {
+      state.focusedFinding = f;
+      sync2DAtomHighlight();
+      apply3DStyle();
+      renderAuditFindingsPanel();
+      if (state.viewer && Array.isArray(f.atoms) && f.atoms.length > 0) {
+        const idx0 = f.atoms.map((s) => s - 1).filter((i) => i >= 0);
+        if (idx0.length > 0) state.viewer.zoomTo({ index: idx0 }, 350);
+      }
+    } else {
+      populateCopySelector(inst, f.copy_idx);
+      populateModelSelector(inst, f.copy_idx, targetModelIdx);
+      await resolveAndRenderSelection(f.inst_idx, f.copy_idx, targetModelIdx, {
+        keepAtomSelection: false,
+        keepFinding: f,
+      });
+    }
+  }
+
+  function stepGlobalFinding(delta) {
+    const list = state.matchingFindings;
+    if (!list || list.length === 0) return;
+    const n = list.length;
+    state.globalFindingPos = ((state.globalFindingPos + delta) % n + n) % n;
+    syncAuditButtonsAndNav();
+    navigateToFinding(list[state.globalFindingPos]);
+  }
+
+  function stepModalFinding(delta) {
+    if (hasActiveAuditFilters() && state.matchingFindings.length > 0) {
+      stepGlobalFinding(delta);
+      return;
+    }
+    const det = state.currentDetail;
+    if (!det || !state.structuralAudit || !state.structuralAudit.by_gid) return;
+    const list = state.structuralAudit.by_gid[det.id] || [];
+    if (list.length === 0) return;
+    const curIdx = state.focusedFinding ? list.findIndex((x) => x.fid === state.focusedFinding.fid) : -1;
+    const nextIdx = curIdx < 0 ? 0 : ((curIdx + delta) % list.length + list.length) % list.length;
+    navigateToFinding(list[nextIdx]);
+  }
+
+  function renderResolvedActiveView(av, inst, { keepAtomSelection = false, keepFinding = null } = {}) {
     const prevAtomSerial = keepAtomSelection ? state.selectedAtomSerial : null;
     state.activeView = av;
     state.currentCopyIdx = av.copyIdx;
     state.currentModelIdx = av.modelIdx;
     state.selectedMetalIdx = null;
     state.selectedOutlierKey = null;
+    if (keepFinding) {
+      state.focusedFinding = keepFinding;
+    } else if (
+      state.focusedFinding &&
+      !findingAppliesToActiveConformer(state.focusedFinding, state.currentInstIdx, av.copyIdx, av.modelNum, av.nModels)
+    ) {
+      // Never leak a copy- or model-specific finding highlight onto an unaffected copy/model!
+      state.focusedFinding = null;
+    }
     state.parsedMol = parseMolBlock(av.mol_block, av.res_atoms);
     state.selectedAtomSerial =
       prevAtomSerial && state.parsedMol && state.parsedMol.atoms[prevAtomSerial]
@@ -2121,6 +2770,7 @@
     sync2DAtomHighlight();
     renderAtomInspector();
     renderBondOutliersPanel();
+    renderAuditFindingsPanel();
 
     const mBtn = $("btn-metals-3d");
     const nMet = (av.metals || []).length;
@@ -2238,7 +2888,7 @@
     }
   }
 
-  async function resolveAndRenderSelection(instIdx, copyIdx, modelIdx, { keepAtomSelection = false } = {}) {
+  async function resolveAndRenderSelection(instIdx, copyIdx, modelIdx, { keepAtomSelection = false, keepFinding = null } = {}) {
     const det = state.currentDetail;
     if (!det || !det.instances[instIdx]) return;
     const inst = det.instances[instIdx];
@@ -2377,7 +3027,7 @@
       missingAtoms,
       trainingFlag: getTrainingFlag(inst, safeCopyIdx, modelNum),
     };
-    renderResolvedActiveView(av, inst, { keepAtomSelection });
+    renderResolvedActiveView(av, inst, { keepAtomSelection, keepFinding });
   }
 
   function display3DInstance(idx) {
@@ -2413,9 +3063,13 @@
     resolveAndRenderSelection(state.currentInstIdx, state.currentCopyIdx, safeModelIdx, { keepAtomSelection: true });
   }
 
-  async function openDetailModal(gid) {
+  async function openDetailModal(gid, opts = {}) {
     const item = state.itemById.get(gid);
     if (!item) return;
+    if (!opts.targetFinding) {
+      state.focusedFinding = null;
+      state.modalAuditFilter = "all";
+    }
 
     state.currentFilteredPos = state.filtered.findIndex((x) => x.id === gid);
     const totalF = state.filtered.length;
@@ -2528,6 +3182,33 @@
       isoSec.classList.add("hidden");
     }
 
+    const termsSec = $("modal-terms-section");
+    if (termsSec) {
+      const tmList = (item && item.tm) || [];
+      if (tmList.length > 0) {
+        termsSec.classList.remove("hidden");
+        $("modal-term-tags").innerHTML = tmList
+          .map((tid) => {
+            const tObj = state.termById.get(tid);
+            const lbl = tObj ? tObj.label : tid;
+            return `<button class="mini-chip term-jump" data-tid="${escapeHtml(tid)}" type="button" title="Filter confirmed atlas by '${escapeHtml(lbl)}'">${escapeHtml(lbl)}</button>`;
+          })
+          .join("");
+        for (const tb of $("modal-term-tags").querySelectorAll(".term-jump")) {
+          tb.addEventListener("click", () => {
+            const tid = tb.dataset.tid;
+            closeDetailModal();
+            state.termFilter = tid;
+            if ($("term-select")) $("term-select").value = tid;
+            state.page = 1;
+            applyFiltersAndRender();
+          });
+        }
+      } else {
+        termsSec.classList.add("hidden");
+      }
+    }
+
     $("modal-seq").textContent = det.sequence || "—";
     $("modal-smiles").textContent = det.smiles || "—";
     $("modal-inchikey").textContent = det.inchikey || "—";
@@ -2598,11 +3279,48 @@
       b.addEventListener("click", () => display3DInstance(Number(b.dataset.idx)));
     }
 
-    // Show first instance with 3D coordinates
+    // Show target finding's exact (PDB, copy, model) if navigated via Structural Audit, else default first 3D instance
+    const tf = opts && opts.targetFinding;
     const first3d = det.instances.findIndex((x) => Boolean(x.mol_block));
     setTimeout(() => {
       if (state.viewer) state.viewer.resize();
-      if (first3d >= 0) display3DInstance(first3d);
+      if (tf && det.instances[tf.inst_idx]) {
+        const tInst = det.instances[tf.inst_idx];
+        const nM = tInst.n_models || 1;
+        const mNums = Array.isArray(tInst.model_nums) && tInst.model_nums.length === nM
+          ? tInst.model_nums
+          : Array.from({ length: nM }, (_, i) => String(i + 1));
+        const mIdx = Math.max(0, mNums.indexOf(String(tf.focus_model)));
+        state.currentInstIdx = tf.inst_idx;
+        state.currentCopyIdx = tf.copy_idx;
+        state.currentModelIdx = mIdx;
+        populateCopySelector(tInst, tf.copy_idx);
+        populateModelSelector(tInst, tf.copy_idx, mIdx);
+        resolveAndRenderSelection(tf.inst_idx, tf.copy_idx, mIdx, { keepAtomSelection: false, keepFinding: tf });
+      } else if (first3d >= 0) {
+        // Auto-focus first matching finding if an audit filter is active!
+        let autoF = null;
+        if (hasActiveAuditFilters() && state.structuralAudit && state.structuralAudit.by_gid) {
+          const gFindings = (state.structuralAudit.by_gid[gid] || []).filter(matchesAuditFindingPredicate);
+          if (gFindings.length > 0) autoF = gFindings[0];
+        }
+        if (autoF && det.instances[autoF.inst_idx]) {
+          const aInst = det.instances[autoF.inst_idx];
+          const nM = aInst.n_models || 1;
+          const mNums = Array.isArray(aInst.model_nums) && aInst.model_nums.length === nM
+            ? aInst.model_nums
+            : Array.from({ length: nM }, (_, i) => String(i + 1));
+          const mIdx = Math.max(0, mNums.indexOf(String(autoF.focus_model)));
+          state.currentInstIdx = autoF.inst_idx;
+          state.currentCopyIdx = autoF.copy_idx;
+          state.currentModelIdx = mIdx;
+          populateCopySelector(aInst, autoF.copy_idx);
+          populateModelSelector(aInst, autoF.copy_idx, mIdx);
+          resolveAndRenderSelection(autoF.inst_idx, autoF.copy_idx, mIdx, { keepAtomSelection: false, keepFinding: autoF });
+        } else {
+          display3DInstance(first3d);
+        }
+      }
     }, 50);
   }
 
@@ -2614,12 +3332,18 @@
     state.selectedAtomSerial = null;
     state.selectedMetalIdx = null;
     state.selectedOutlierKey = null;
+    state.focusedFinding = null;
     state.parsedMol = null;
     setViewerLoadStatus("");
     const panel = $("bond-outliers-panel");
     if (panel) {
       panel.classList.add("hidden");
       panel.innerHTML = "";
+    }
+    const afPanel = $("audit-findings-panel");
+    if (afPanel) {
+      afPanel.classList.add("hidden");
+      afPanel.innerHTML = "";
     }
     if (state.viewer) {
       state.viewer.removeAllLabels();
@@ -2663,11 +3387,22 @@
     state.maxRes = null;
     state.reason = "all";
     state.cycTypes.clear();
+    state.auditStatus = "all";
+    state.auditReason = "all";
+    state.auditSeverity = "all";
+    state.auditEvidence = "all";
+    state.termFilter = "all";
+    state.globalFindingPos = 0;
     state.page = 1;
 
     $("search-input").value = "";
     $("verdict-select").value = "all";
     $("diag-select").value = "all";
+    if ($("audit-status-select")) $("audit-status-select").value = "all";
+    if ($("audit-reason-select")) $("audit-reason-select").value = "all";
+    if ($("audit-severity-select")) $("audit-severity-select").value = "all";
+    if ($("audit-evidence-select")) $("audit-evidence-select").value = "all";
+    if ($("term-select")) $("term-select").value = "all";
     $("ha-min").value = "0";
     $("ha-max").value = "256";
     $("ha-slider-min").value = "0";
@@ -2699,7 +3434,12 @@
     const chip = document.querySelector(`.chip[data-preset="${name}"]`);
     if (chip) chip.classList.add("active");
 
-    if (name === "ha_le96") {
+    if (name === "newly_suspected") {
+      setWorkspaceMode("atlas");
+      state.auditStatus = "new";
+      if ($("audit-status-select")) $("audit-status-select").value = "new";
+      setInspectMode(true);
+    } else if (name === "ha_le96") {
       state.haMin = 0;
       state.haMax = 96;
       $("ha-min").value = "0";
@@ -2761,7 +3501,384 @@
     applyFiltersAndRender();
   }
 
+  function setWorkspaceMode(mode, tab = null) {
+    state.workspaceMode = mode === "corpus" ? "corpus" : "atlas";
+    if (tab) state.wsTab = tab;
+    const isCorpus = state.workspaceMode === "corpus";
+    const mainLayout = document.querySelector("main.layout");
+    const statsStrip = $("stats-strip");
+    const wsSec = $("corpus-workspace");
+    if (mainLayout) mainLayout.classList.toggle("hidden", isCorpus);
+    if (statsStrip) statsStrip.classList.toggle("hidden", isCorpus);
+    if (wsSec) wsSec.classList.toggle("hidden", !isCorpus);
+    const btnWs = $("btn-corpus-workspace");
+    if (btnWs) btnWs.classList.toggle("active", isCorpus);
+
+    if (isCorpus) {
+      for (const b of $("corpus-ws-tabs").querySelectorAll(".seg-btn")) {
+        b.classList.toggle("active", b.dataset.wstab === state.wsTab);
+      }
+      $("ws-panel-candidates").classList.toggle("hidden", state.wsTab !== "candidates");
+      $("ws-panel-terms").classList.toggle("hidden", state.wsTab !== "terms");
+      if (state.wsTab === "candidates") renderCandidatesWorkspace();
+      else renderTermAuditWorkspace();
+    }
+  }
+
+  function renderCandidatesWorkspace() {
+    const tbody = $("cand-tbody");
+    if (!tbody || !state.corpusAudit) return;
+    const cands = state.corpusAudit.candidates || [];
+    const catMeta = state.corpusAudit.candidate_category_meta || {};
+    const q = state.candSearch.trim().toLowerCase();
+
+    const filtered = cands.filter((c) => {
+      if (state.candCat !== "all" && c.category !== state.candCat) return false;
+      if (state.candPrio !== "all" && c.priority !== state.candPrio) return false;
+      if (state.candTerm !== "all" && !(Array.isArray(c.terms) && c.terms.includes(state.candTerm))) return false;
+      if (state.candVerdict !== "all") {
+        const v = getCandReview(c.pdb_id).verdict || "";
+        if (state.candVerdict === "unreviewed" && v !== "") return false;
+        if (state.candVerdict !== "unreviewed" && v !== state.candVerdict) return false;
+      }
+      if (q) {
+        const hay = [
+          c.pdb_id,
+          c.title,
+          c.seq,
+          c.category,
+          c.reason,
+          (c.terms || []).join(" "),
+          (c.raw_terms || []).join(" "),
+        ]
+          .join(" ")
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    if ($("cand-results-count")) {
+      $("cand-results-count").textContent = `Showing ${fmtInt(filtered.length)} of ${fmtInt(cands.length)} non-atlas candidate entries`;
+    }
+
+    tbody.innerHTML = filtered
+      .map((c) => {
+        const cm = catMeta[c.category] || { label: c.category, desc: "" };
+        const prioBadge = `<span class="af-sev ${c.priority === "high" ? "high" : c.priority === "medium" ? "medium" : "low"}">${escapeHtml(c.priority)}</span>`;
+        const termBadges = (c.terms || [])
+          .slice(0, 4)
+          .map((tid) => {
+            const tObj = state.termById.get(tid);
+            return `<span class="badge badge-term">${escapeHtml(tObj ? tObj.label.slice(0, 26) : tid)}</span>`;
+          })
+          .join(" ");
+        const rawChips = (c.raw_terms || [])
+          .map((rw) => `<span class="raw-syn-chip">${escapeHtml(rw)}</span>`)
+          .join("");
+        const srcChips = (c.sources || [])
+          .map((s) => `<span class="src-chip">${escapeHtml(s)}</span>`)
+          .join("");
+        const methShort = (c.method || [])
+          .map((m) => m.replace("X-RAY DIFFRACTION", "X-Ray").replace("SOLUTION NMR", "NMR").replace("ELECTRON MICROSCOPY", "Cryo-EM"))
+          .join(", ");
+        const rev = getCandReview(c.pdb_id);
+        return `
+          <tr>
+            <td>
+              <a href="https://www.rcsb.org/structure/${escapeHtml(c.pdb_id)}" target="_blank" rel="noopener"><b style="font-family:'JetBrains Mono',monospace;font-size:0.86rem">${escapeHtml(c.pdb_id)}</b></a>
+              <div style="margin-top:3px"><a href="https://www.rcsb.org/3d-view/${escapeHtml(c.pdb_id)}" target="_blank" rel="noopener" style="font-size:0.7rem">RCSB 3D &nearr;</a></div>
+              ${c.chain ? `<div style="font-family:'JetBrains Mono',monospace;font-size:0.69rem;color:var(--text-muted)">Ch ${escapeHtml(c.chain)}</div>` : ""}
+            </td>
+            <td>
+              <div>${prioBadge}</div>
+              <div style="font-weight:600;font-size:0.77rem;margin-top:3px" title="${escapeHtml(cm.desc)}">${escapeHtml(cm.label)}</div>
+            </td>
+            <td style="max-width:300px">
+              <div style="font-weight:500">${escapeHtml(c.title || "—")}</div>
+              ${c.seq ? `<code style="display:block;margin-top:3px;font-size:0.69rem;color:#93c5fd;word-break:break-all">${escapeHtml(c.seq)}</code>` : ""}
+            </td>
+            <td style="font-family:'JetBrains Mono',monospace;font-size:0.75rem;white-space:nowrap">
+              <div>HA: <b>${c.n_heavy != null ? c.n_heavy : "—"}</b></div>
+              <div>Ring: <b>${c.max_ring != null ? c.max_ring : "—"}</b></div>
+            </td>
+            <td style="font-size:0.74rem;white-space:nowrap">
+              <div>${escapeHtml(methShort || "—")}</div>
+              <div style="color:var(--text-muted)">${c.res != null ? `${c.res.toFixed(2)} Å` : "N/A"} &middot; ${escapeHtml(c.release || "")}</div>
+            </td>
+            <td style="max-width:250px">
+              <div style="display:flex;flex-wrap:wrap;gap:3px;margin-bottom:3px">${termBadges}</div>
+              <div>${rawChips}</div>
+            </td>
+            <td style="max-width:320px;font-size:0.75rem">
+              <div>${escapeHtml(c.reason)}</div>
+              <div style="margin-top:3px">${srcChips}</div>
+            </td>
+            <td>
+              <div class="cand-triage-wrap">
+                <div class="cand-triage-btns">
+                  <button class="btn-triage t-keep ${rev.verdict === "approve" ? "active" : ""}" data-cverdict="approve" data-cpdb="${escapeHtml(c.pdb_id)}" type="button">Approve</button>
+                  <button class="btn-triage t-unsure ${rev.verdict === "defer" ? "active" : ""}" data-cverdict="defer" data-cpdb="${escapeHtml(c.pdb_id)}" type="button">Defer</button>
+                  <button class="btn-triage t-remove ${rev.verdict === "reject" ? "active" : ""}" data-cverdict="reject" data-cpdb="${escapeHtml(c.pdb_id)}" type="button">Reject</button>
+                </div>
+                <input class="cand-note-input" data-cnote="${escapeHtml(c.pdb_id)}" type="text" value="${escapeHtml(rev.note || "")}" placeholder="Curator note..." />
+              </div>
+            </td>
+          </tr>
+        `;
+      })
+      .join("");
+
+    for (const b of tbody.querySelectorAll("[data-cverdict]")) {
+      b.addEventListener("click", () => {
+        const pid = b.dataset.cpdb;
+        const v = b.dataset.cverdict;
+        const cur = getCandReview(pid).verdict;
+        setCandVerdict(pid, cur === v ? "" : v);
+      });
+    }
+    for (const inp of tbody.querySelectorAll("[data-cnote]")) {
+      inp.addEventListener("input", (e) => setCandNote(inp.dataset.cnote, e.target.value));
+    }
+  }
+
+  function renderTermAuditWorkspace() {
+    const tbody = $("term-audit-tbody");
+    if (!tbody || !state.corpusAudit) return;
+    const terms = state.corpusAudit.terms || [];
+    const q = state.termSearch.trim().toLowerCase();
+
+    const filtered = terms.filter((t) => {
+      if (state.termCatFilter === "positive" && t.is_confounder) return false;
+      if (state.termCatFilter !== "all" && state.termCatFilter !== "positive" && t.category !== state.termCatFilter) {
+        return false;
+      }
+      if (q) {
+        const hay = [
+          t.id,
+          t.label,
+          t.category,
+          t.criteria,
+          t.validated_positive,
+          t.validated_false_positive_or_boundary,
+          (t.preserved_raw_terms || []).map((x) => x.term).join(" "),
+          Object.keys(t.sources || {}).join(" "),
+        ]
+          .join(" ")
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    if ($("term-results-count")) {
+      $("term-results-count").textContent = `Showing ${filtered.length} of ${terms.length} audited corpus term & confounder families`;
+    }
+
+    tbody.innerHTML = filtered
+      .map((t) => {
+        const rawHtml = (t.preserved_raw_terms || [])
+          .map((rw) => `<span class="raw-syn-chip">${escapeHtml(rw.term)} <b>(${fmtInt(rw.count)})</b></span>`)
+          .join("");
+        const srcHtml = Object.entries(t.sources || {})
+          .map(([sk, sv]) => `<span class="src-chip">${escapeHtml(sk)}: ${fmtInt(sv)}</span>`)
+          .join("");
+        const c = t.counts || {};
+        const catBadge = t.is_confounder
+          ? `<span class="badge badge-removed">Confounder / Non-CP</span>`
+          : `<span class="badge badge-term">${escapeHtml(t.category.replace(/_/g, " "))}</span>`;
+        const filterAtlasBtn = !t.is_confounder && (c.confirmed_atlas_graphs || 0) > 0
+          ? `<button class="btn-mini" data-filter-atlas-term="${escapeHtml(t.id)}" type="button" style="margin-top:4px">Filter Atlas (${fmtInt(c.confirmed_atlas_graphs)}) &rarr;</button>`
+          : "";
+        const filterCandBtn = !t.is_confounder && (c.candidate_review_pdbs || 0) > 0
+          ? `<button class="btn-mini" data-filter-cand-term="${escapeHtml(t.id)}" type="button" style="margin-top:4px">View Candidates (${fmtInt(c.candidate_review_pdbs)}) &rarr;</button>`
+          : "";
+        return `
+          <tr>
+            <td style="min-width:210px">
+              <div style="font-weight:700;font-size:0.83rem">${escapeHtml(t.label)}</div>
+              <div style="margin-top:4px">${catBadge} <code style="font-size:0.68rem;color:var(--text-muted)">${escapeHtml(t.id)}</code></div>
+            </td>
+            <td style="max-width:290px">${rawHtml || "—"}</td>
+            <td style="max-width:290px;font-size:0.74rem">
+              <div style="margin-bottom:4px">${escapeHtml(t.criteria)}</div>
+              <div>${srcHtml}</div>
+            </td>
+            <td style="font-family:'JetBrains Mono',monospace;font-weight:700">${fmtInt(c.corpus_pdbs || 0)}</td>
+            <td style="font-size:0.75rem;white-space:nowrap">
+              <div><b>${fmtInt(c.confirmed_atlas_graphs || 0)}</b> graphs</div>
+              <div style="color:var(--text-muted)">${fmtInt(c.confirmed_atlas_pdbs || 0)} PDBs</div>
+              ${filterAtlasBtn}
+            </td>
+            <td style="font-size:0.74rem;white-space:nowrap">
+              <div>Candidates: <b>${fmtInt(c.candidate_review_pdbs || 0)}</b></div>
+              <div style="color:var(--text-muted)">&gt;256 HA / FP: ${fmtInt(c.other_non_atlas_gt256_or_fp_pdbs || 0)}</div>
+              ${c.curated_removed_pdbs ? `<div style="color:var(--text-muted)">Curator-excl: ${c.curated_removed_pdbs}</div>` : ""}
+              ${filterCandBtn}
+            </td>
+            <td style="max-width:340px;font-size:0.74rem">
+              <div><b style="color:var(--green)">Hit:</b> ${escapeHtml(t.validated_positive)}</div>
+              <div style="margin-top:3px"><b style="color:var(--amber)">FP / Boundary:</b> ${escapeHtml(t.validated_false_positive_or_boundary)}</div>
+            </td>
+          </tr>
+        `;
+      })
+      .join("");
+
+    for (const b of tbody.querySelectorAll("[data-filter-atlas-term]")) {
+      b.addEventListener("click", () => {
+        const tid = b.dataset.filterAtlasTerm;
+        resetFilters();
+        state.termFilter = tid;
+        if ($("term-select")) $("term-select").value = tid;
+        setWorkspaceMode("atlas");
+        applyFiltersAndRender();
+      });
+    }
+    for (const b of tbody.querySelectorAll("[data-filter-cand-term]")) {
+      b.addEventListener("click", () => {
+        const tid = b.dataset.filterCandTerm;
+        state.candCat = "all";
+        state.candPrio = "all";
+        state.candVerdict = "all";
+        state.candSearch = "";
+        state.candTerm = tid;
+        if ($("cand-cat-select")) $("cand-cat-select").value = "all";
+        if ($("cand-prio-select")) $("cand-prio-select").value = "all";
+        if ($("cand-verdict-select")) $("cand-verdict-select").value = "all";
+        if ($("cand-search-input")) $("cand-search-input").value = "";
+        if ($("cand-term-select")) $("cand-term-select").value = tid;
+        setWorkspaceMode("corpus", "candidates");
+      });
+    }
+  }
+
   function wireEvents() {
+    // One-click All Newly Suspected & Corpus/Candidate Workspace controls
+    if ($("btn-newly-suspected")) {
+      $("btn-newly-suspected").addEventListener("click", () => {
+        if (
+          state.workspaceMode === "atlas" &&
+          state.auditStatus === "new" &&
+          state.auditReason === "all" &&
+          state.auditSeverity === "all" &&
+          state.auditEvidence === "all"
+        ) {
+          resetFilters();
+        } else {
+          applyPreset("newly_suspected");
+        }
+      });
+    }
+    if ($("btn-corpus-workspace")) {
+      $("btn-corpus-workspace").addEventListener("click", () => {
+        setWorkspaceMode(state.workspaceMode === "corpus" ? "atlas" : "corpus");
+      });
+    }
+    if ($("btn-back-to-atlas")) {
+      $("btn-back-to-atlas").addEventListener("click", () => setWorkspaceMode("atlas"));
+    }
+    if ($("btn-sidebar-terms")) {
+      $("btn-sidebar-terms").addEventListener("click", () => setWorkspaceMode("corpus", "terms"));
+    }
+    if ($("corpus-ws-tabs")) {
+      for (const b of $("corpus-ws-tabs").querySelectorAll(".seg-btn")) {
+        b.addEventListener("click", () => setWorkspaceMode("corpus", b.dataset.wstab));
+      }
+    }
+    if ($("btn-export-cand-reviews")) {
+      $("btn-export-cand-reviews").addEventListener("click", () => {
+        const rows = Object.entries(state.candReviews)
+          .filter(([, r]) => r && (r.verdict || r.note))
+          .map(([pdb_id, r]) => ({ pdb_id, ...r }));
+        downloadFile(`pdb_cp_candidate_reviews_${rows.length}.json`, JSON.stringify(rows, null, 2), "application/json");
+      });
+    }
+
+    // Structural Audit sidebar filters & Global Findings Navigator
+    for (const [elId, stateKey] of [
+      ["audit-status-select", "auditStatus"],
+      ["audit-reason-select", "auditReason"],
+      ["audit-severity-select", "auditSeverity"],
+      ["audit-evidence-select", "auditEvidence"],
+      ["term-select", "termFilter"],
+    ]) {
+      const el = $(elId);
+      if (el) {
+        el.addEventListener("change", (e) => {
+          state[stateKey] = e.target.value;
+          state.globalFindingPos = 0;
+          state.page = 1;
+          setWorkspaceMode("atlas");
+          applyFiltersAndRender();
+        });
+      }
+    }
+    if ($("btn-open-first-finding")) {
+      $("btn-open-first-finding").addEventListener("click", () => {
+        if (!hasActiveAuditFilters()) {
+          applyPreset("newly_suspected");
+        }
+        if (state.matchingFindings.length > 0) {
+          navigateToFinding(state.matchingFindings[state.globalFindingPos] || state.matchingFindings[0]);
+        }
+      });
+    }
+    if ($("btn-finding-prev-global")) {
+      $("btn-finding-prev-global").addEventListener("click", () => stepGlobalFinding(-1));
+    }
+    if ($("btn-finding-next-global")) {
+      $("btn-finding-next-global").addEventListener("click", () => stepGlobalFinding(1));
+    }
+    if ($("btn-finding-open-cur")) {
+      $("btn-finding-open-cur").addEventListener("click", () => {
+        if (state.matchingFindings.length > 0) {
+          navigateToFinding(state.matchingFindings[state.globalFindingPos] || state.matchingFindings[0]);
+        }
+      });
+    }
+    if ($("btn-audit-3d")) {
+      $("btn-audit-3d").addEventListener("click", () => {
+        state.showAuditHighlight3D = !state.showAuditHighlight3D;
+        $("btn-audit-3d").classList.toggle("active", state.showAuditHighlight3D && Boolean(state.focusedFinding));
+        sync2DAtomHighlight();
+        apply3DStyle();
+      });
+    }
+
+    // Candidate & Term Workspace filters
+    if ($("cand-search-input")) {
+      $("cand-search-input").addEventListener("input", (e) => {
+        state.candSearch = e.target.value;
+        renderCandidatesWorkspace();
+      });
+    }
+    for (const [cid, ckey] of [
+      ["cand-cat-select", "candCat"],
+      ["cand-prio-select", "candPrio"],
+      ["cand-term-select", "candTerm"],
+      ["cand-verdict-select", "candVerdict"],
+    ]) {
+      if ($(cid)) {
+        $(cid).addEventListener("change", (e) => {
+          state[ckey] = e.target.value;
+          renderCandidatesWorkspace();
+        });
+      }
+    }
+    if ($("term-audit-search")) {
+      $("term-audit-search").addEventListener("input", (e) => {
+        state.termSearch = e.target.value;
+        renderTermAuditWorkspace();
+      });
+    }
+    if ($("term-cat-filter")) {
+      $("term-cat-filter").addEventListener("change", (e) => {
+        state.termCatFilter = e.target.value;
+        renderTermAuditWorkspace();
+      });
+    }
+
     let searchTimer = null;
     $("search-input").addEventListener("input", (e) => {
       clearTimeout(searchTimer);
@@ -3045,6 +4162,12 @@
         if (state.currentDetail) setVerdict(state.currentDetail.id, "keep");
       } else if (e.key === "r" || e.key === "R") {
         if (state.currentDetail) setVerdict(state.currentDetail.id, "remove");
+      } else if (e.key === "[") {
+        e.preventDefault();
+        stepModalFinding(-1);
+      } else if (e.key === "]") {
+        e.preventDefault();
+        stepModalFinding(1);
       } else if (e.key === "u" || e.key === "U") {
         if (state.currentDetail) setVerdict(state.currentDetail.id, "unsure");
       }
@@ -3222,6 +4345,7 @@
 
   async function init() {
     loadReviews();
+    loadCandReviews();
     wireEvents();
     updateSliderVisual();
     try {
@@ -3232,11 +4356,25 @@
         state.summary.data_version ||
           `${state.summary.unique_2d_graphs}-${state.summary.unique_pdb_entries}-${state.summary.manually_removed_count || 0}`
       );
-      const idxRes = await fetch(`data/index.json?v=${state.dataVersion}`, { cache: "no-store" });
+      const [idxRes, saRes, caRes] = await Promise.all([
+        fetch(`data/index.json?v=${state.dataVersion}`, { cache: "no-store" }),
+        fetch(`data/structural_audit.json?v=${state.dataVersion}`, { cache: "no-store" }).catch(() => null),
+        fetch(`data/corpus_audit.json?v=${state.dataVersion}`, { cache: "no-store" }).catch(() => null),
+      ]);
       if (!idxRes.ok) throw new Error("Dataset index JSON not found");
       const rawItems = await idxRes.json();
+      if (saRes && saRes.ok) state.structuralAudit = await saRes.json();
+      if (caRes && caRes.ok) {
+        state.corpusAudit = await caRes.json();
+        for (const t of state.corpusAudit.terms || []) {
+          state.termById.set(t.id, t);
+        }
+      }
 
       for (const it of rawItems) {
+        const termLabels = (it.tm || [])
+          .map((tid) => (state.termById.get(tid) ? state.termById.get(tid).label : tid))
+          .join(" ");
         it._search = [
           it.id,
           it.n,
@@ -3247,6 +4385,7 @@
           it.all_pdbs.join(" "),
           (it.avg_pdbs || []).join(" "),
           (it.met || []).map((m) => `metal:${m} ${m}`).join(" "),
+          termLabels,
         ]
           .join(" ")
           .toLowerCase();
@@ -3260,7 +4399,7 @@
       populateDynamicFilters();
       $("loading-banner").classList.add("hidden");
 
-      // Support URL params like ?ha_min=40&ha_max=60&conf=high&q=1cwa
+      // Support URL params like ?ha_min=40&ha_max=60&conf=high&q=1cwa&audit=new&term=cyclotide&workspace=candidates
       const params = new URLSearchParams(window.location.search);
       if (params.has("ha_min")) {
         state.haMin = Number(params.get("ha_min")) || 0;
@@ -3282,12 +4421,26 @@
         state.search = params.get("q");
         $("search-input").value = state.search;
       }
+      if (params.has("audit")) {
+        state.auditStatus = params.get("audit");
+        if ($("audit-status-select")) $("audit-status-select").value = state.auditStatus;
+      }
+      if (params.has("term")) {
+        state.termFilter = params.get("term");
+        if ($("term-select")) $("term-select").value = state.termFilter;
+      }
       if (params.get("inspect") === "1" || state.conf === "removed" || state.conf === "review") {
         setInspectMode(true);
       }
 
       updateSliderVisual();
       applyFiltersAndRender();
+
+      if (params.get("workspace") === "candidates") {
+        setWorkspaceMode("corpus", "candidates");
+      } else if (params.get("workspace") === "terms") {
+        setWorkspaceMode("corpus", "terms");
+      }
     } catch (err) {
       $("loading-banner").innerHTML = `<span style="color:#f87171">Error loading dataset: ${escapeHtml(err.message)}</span>`;
     }

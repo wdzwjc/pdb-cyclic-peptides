@@ -40,7 +40,7 @@
   "proposed_removal_graphs": 0,
   "manually_removed_count": 91,
   "nmr_average_companion_pdbs": 0,
-  "data_version": "20261206-2220",
+  "data_version": "20261206-2345",
   "metal_coordinated_graphs": 118,
   "metal_coordinated_instances": 132,
   "virtual_metal_ions_total": 174,
@@ -97,5 +97,22 @@
         "copy 0 (Ch A) models 1..20 individually (20/20)"
       ]
     }
+  },
+  "structural_audit": {
+    "graphs_audited": 3022,
+    "pdb_instances_audited": 3922,
+    "deposited_copies_audited": 6745,
+    "conformers_audited": 25312,
+    "skipped_or_failed": 0,
+    "newly_suspected_graphs": 992,
+    "newly_suspected_findings": 3329,
+    "existing_annotation_findings": 608
+  },
+  "corpus_term_audit": {
+    "total_pdb_mmcif_scanned": 263763,
+    "failed_or_skipped": 0,
+    "evidenced_term_families": 36,
+    "confounder_families": 4,
+    "candidate_entries_for_review": 222
   }
 }

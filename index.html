@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261206-2220" />
+  <link rel="stylesheet" href="styles.css?v=20261206-2345" />
   <script src="https://3dmol.org/build/3Dmol-min.js"></script>
 </head>
 <body>
@@ -30,6 +30,8 @@
         </div>
       </div>
       <div class="topbar-actions">
+        <button id="btn-newly-suspected" class="btn btn-suspected" type="button" title="One-click filter: show all confirmed atlas entries with newly suspected structural/data issues across any PDB, AU copy, or NMR model (read-only diagnostic)">All Newly Suspected (<span id="newly-suspected-count">992</span>)</button>
+        <button id="btn-corpus-workspace" class="btn btn-candidates" type="button" title="Open separate Candidate Entries Review (222 non-atlas PDBs) and Corpus-Wide PDB Term &amp; Synonym Coverage Audit (263,763 mmCIFs)">Candidate Review (<span id="candidate-total-count">222</span>) &amp; Term Audit</button>
         <button id="btn-inspect-mode" class="btn btn-inspect" type="button" title="Toggle Inspection Mode: bold macrocycle ring highlight, larger 2D cards, diagnostic badges, and K/R/U triage shortcuts">Inspection Mode: OFF</button>
         <button id="btn-bold-ring" class="btn btn-outline" type="button" title="Emphasize macrocycle ring in 2D and 3D">Bold Ring: OFF</button>
         <button id="btn-methodology" class="btn btn-outline" type="button">Methodology &amp; Code</button>
@@ -80,6 +82,7 @@
         <span class="filter-label">Quick Presets</span>
         <div class="preset-chips" id="preset-chips">
           <button class="chip" data-preset="all" type="button">All (&le;256 HA)</button>
+          <button class="chip chip-suspected" data-preset="newly_suspected" type="button" title="All confirmed atlas entries with newly suspected structural/data issues across any PDB, AU copy, or NMR model">All Newly Suspected</button>
           <button class="chip" data-preset="ha_le96" type="button">&le;96 Heavy atoms</button>
           <button class="chip" data-preset="vilya_riptides" type="button">Vilya Riptides-like</button>
           <button class="chip" data-preset="high" type="button">High Confidence</button>
@@ -91,6 +94,61 @@
           <button class="chip" data-preset="rna" type="button" title="Groups with at least one non-covalent RNA-bound PDB/copy">RNA-Bound</button>
           <button class="chip" data-preset="bound" type="button" title="Groups bound to any macromolecular target (Protein, DNA, or RNA)">Bound (Any)</button>
         </div>
+      </div>
+
+      <div class="filter-block highlight-block audit-filter-block">
+        <div class="label-row">
+          <span class="filter-label">Structural Review Audit</span>
+          <button id="btn-open-first-finding" class="btn-link" type="button" title="Open the first matching structural finding directly in the linked 2D/3D viewer">Inspect Findings &rarr;</button>
+        </div>
+        <div class="audit-subfilter">
+          <label class="subfilter-label" for="audit-status-select">Finding Status</label>
+          <select id="audit-status-select">
+            <option value="all">All Atlas Entries (3,022)</option>
+            <option value="new">All Newly Suspected Entries (992)</option>
+            <option value="existing">Existing Annotations Only (484)</option>
+            <option value="any_finding">Any Audit Finding (1,126)</option>
+            <option value="clean_audit">Clean Across All Copies &amp; Models (1,896)</option>
+          </select>
+        </div>
+        <div class="audit-subfilter">
+          <label class="subfilter-label" for="audit-reason-select">Issue Reason</label>
+          <select id="audit-reason-select">
+            <option value="all">All Issue Reasons</option>
+          </select>
+        </div>
+        <div class="audit-subfilter-grid">
+          <div>
+            <label class="subfilter-label" for="audit-severity-select">Severity</label>
+            <select id="audit-severity-select">
+              <option value="all">All</option>
+              <option value="high">High</option>
+              <option value="medium">Medium</option>
+              <option value="low">Low</option>
+            </select>
+          </div>
+          <div>
+            <label class="subfilter-label" for="audit-evidence-select">Source Evidence</label>
+            <select id="audit-evidence-select">
+              <option value="all">All Sources</option>
+              <option value="wwpdb_validate">wwPDB Validation</option>
+              <option value="3d_coordinates">3D Geometry</option>
+              <option value="ccd_chemistry">CCD Chemistry</option>
+              <option value="wwpdb_unobs_occ">Unobs / Occupancy</option>
+              <option value="mmcif_struct_conn">_struct_conn</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div class="filter-block highlight-block term-filter-block">
+        <div class="label-row">
+          <span class="filter-label">PDB Corpus Terms</span>
+          <button id="btn-sidebar-terms" class="btn-link" type="button" title="Open full corpus term coverage table &amp; separate candidate entries">Catalog &amp; Candidates &rarr;</button>
+        </div>
+        <select id="term-select" aria-label="Filter confirmed atlas by evidenced PDB search term or family">
+          <option value="all">All Evidenced PDB Terms (36 families)</option>
+        </select>
       </div>
 
       <div class="filter-block highlight-block">
@@ -246,7 +304,21 @@
       </div>
     </aside>
 
-    <section class="content">
+    <section class="content" id="atlas-content">
+      <div id="findings-nav-bar" class="findings-nav-bar hidden" role="region" aria-label="Structural Review Findings Navigator">
+        <div class="findings-nav-info">
+          <span class="findings-nav-badge">STRUCTURAL AUDIT</span>
+          <span id="findings-nav-summary">Audited 3,022 graphs &middot; 3,922 PDB instances &middot; 6,745 copies &middot; 25,312 conformers (0 skipped/failed)</span>
+          <span class="findings-policy-pill" title="Normal variation (1,803 cis-amides, 738 crosslink leaving-group displacements, 806 minor <0.10 Å thermal deviations, 630 partial-occupancy altlocs) is excluded from suspected issues. No automatic structural repairs, removals, or training exclusions were applied.">Read-only &middot; Normal variation separated</span>
+        </div>
+        <div class="findings-nav-controls">
+          <button id="btn-finding-prev-global" class="btn-mini" type="button" title="Step to previous matching finding">&larr; Prev Finding</button>
+          <span id="finding-global-pos" class="finding-pos-readout">Finding 0 / 0</span>
+          <button id="btn-finding-next-global" class="btn-mini" type="button" title="Step to next matching finding">Next Finding &rarr;</button>
+          <button id="btn-finding-open-cur" class="btn-mini btn-accent" type="button">Open in 2D/3D</button>
+        </div>
+      </div>
+
       <div class="toolbar">
         <div class="toolbar-left">
           <span id="results-summary" class="results-summary">Loading dataset...</span>
@@ -306,6 +378,110 @@
       <div class="pagination" id="pagination"></div>
     </section>
   </main>
+
+  <!-- Separate Corpus-Wide PDB Term Audit & Candidate Entries Review Workspace -->
+  <section id="corpus-workspace" class="corpus-workspace hidden" aria-label="Corpus Term Audit and Candidate Entries Review">
+    <div class="corpus-ws-header">
+      <div>
+        <div class="corpus-ws-title-row">
+          <span class="badge badge-candidates-sep">SEPARATE FROM CONFIRMED ATLAS</span>
+          <h2>Corpus-Wide PDB Term Coverage Audit &amp; Candidate Entry Review</h2>
+        </div>
+        <p id="corpus-ws-subtitle" class="corpus-ws-sub">Full-archive scan of 263,763 / 263,763 PDB mmCIFs (0 failed/skipped) + 52,302 wwPDB CCD definitions + 5,911 3D-inspected non-atlas candidates. Candidate entries are kept strictly separate from the 3,022 confirmed atlas 2D graphs.</p>
+      </div>
+      <div class="corpus-ws-actions">
+        <div class="segmented segmented-2" id="corpus-ws-tabs">
+          <button class="seg-btn active" data-wstab="candidates" type="button">Candidate Entries for Review (<span id="ws-cand-tab-count">222</span>)</button>
+          <button class="seg-btn" data-wstab="terms" type="button">Evidenced Terms &amp; Confounders (40)</button>
+        </div>
+        <button id="btn-export-cand-reviews" class="btn btn-outline" type="button" title="Export your candidate Approve/Defer/Reject verdicts as JSON">Export Candidate Verdicts (<span id="cand-review-count">0</span>)</button>
+        <button id="btn-back-to-atlas" class="btn btn-primary" type="button">&larr; Back to Confirmed Atlas (3,022)</button>
+      </div>
+    </div>
+
+    <div id="corpus-schema-notes" class="corpus-schema-notes"></div>
+
+    <!-- Tab 1: Separate Candidate Entries -->
+    <div id="ws-panel-candidates" class="ws-panel">
+      <div class="ws-toolbar">
+        <input id="cand-search-input" type="search" placeholder="Search candidate PDB ID (3F58, 1NM6, 6CG4, 9JQG), title, sequence, raw term..." />
+        <select id="cand-cat-select">
+          <option value="all">All Candidate Categories (222)</option>
+        </select>
+        <select id="cand-prio-select">
+          <option value="all">All Priorities</option>
+          <option value="high">High Priority (&le;256 HA gapped / macrolactam / multimer)</option>
+          <option value="medium">Medium Priority (Symmetry / 257–340 HA boundary)</option>
+          <option value="low">Low Priority (6–8 atom DKP dipeptides)</option>
+        </select>
+        <select id="cand-term-select">
+          <option value="all">All Matched Terms</option>
+        </select>
+        <select id="cand-verdict-select">
+          <option value="all">All Candidate Verdicts</option>
+          <option value="unreviewed">Unreviewed Candidates</option>
+          <option value="approve">Approved for Inclusion</option>
+          <option value="defer">Deferred / Borderline</option>
+          <option value="reject">Rejected / Excluded</option>
+        </select>
+        <span id="cand-results-count" class="results-summary">—</span>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table cand-table">
+          <thead>
+            <tr>
+              <th>PDB</th>
+              <th>Candidate Category &amp; Priority</th>
+              <th>Structure Title &amp; Sequence / Ligand</th>
+              <th>HA / Ring</th>
+              <th>Method / Res</th>
+              <th>Matched Terms &amp; Original Synonyms</th>
+              <th>Mechanistic Audit Reason &amp; Sources</th>
+              <th>Curator Triage</th>
+            </tr>
+          </thead>
+          <tbody id="cand-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Tab 2: Evidenced PDB Term & Synonym Catalog -->
+    <div id="ws-panel-terms" class="ws-panel hidden">
+      <div class="ws-toolbar">
+        <input id="term-audit-search" type="search" placeholder="Search normalized term, preserved raw synonym (NOR, cyclo(...), kalata, TMC-95A, c-di-GMP)..." />
+        <select id="term-cat-filter">
+          <option value="all">All Categories (36 Positive + 4 Confounders)</option>
+          <option value="positive">Positive Cyclic/Peptidic Terms Only (36)</option>
+          <option value="false_positive_confounder">Documented False-Positive Confounders Only (4)</option>
+          <option value="mmcif_schema_annotation">mmCIF Schema &amp; External DB (BIRD / NORINE)</option>
+          <option value="general_descriptor">General &amp; IUPAC Macrocycle Descriptors</option>
+          <option value="cyclization_chemistry">Cyclization &amp; Stapling Chemistry</option>
+          <option value="ripp_family">RiPP Natural Product Families</option>
+          <option value="nrps_natural_product">NRPS &amp; Bioactive Natural Products</option>
+          <option value="medicinal_macrocycle">Medicinal Chemistry Macrocycles</option>
+          <option value="venom_hormone_display">Venom, Endocrine &amp; Display-Selected CPs</option>
+          <option value="small_ring_borderline">Small-Ring Borderline (6–8 Atom DKP)</option>
+        </select>
+        <span id="term-results-count" class="results-summary">—</span>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table term-audit-table">
+          <thead>
+            <tr>
+              <th>Normalized Term &amp; Category</th>
+              <th>Preserved Original Terms (with PDB Counts)</th>
+              <th>mmCIF Sources &amp; Matching Criteria</th>
+              <th>Corpus PDBs</th>
+              <th>Confirmed Atlas</th>
+              <th>Candidates / Other</th>
+              <th>Validated Hit &amp; False-Positive Examples</th>
+            </tr>
+          </thead>
+          <tbody id="term-audit-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
 
   <!-- Molecule 2D + 3D Detail Modal -->
   <div id="detail-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
@@ -375,6 +551,10 @@
               <div class="tag-label">Stereoisomers (Same 2D Connectivity)</div>
               <div id="modal-iso-links" class="tags-row"></div>
             </div>
+            <div id="modal-terms-section" class="tag-section hidden">
+              <div class="tag-label">Evidenced PDB Corpus Terms</div>
+              <div id="modal-term-tags" class="tags-row"></div>
+            </div>
           </div>
 
           <div class="panel">
@@ -415,6 +595,7 @@
                 <button id="btn-overlaps-3d" class="btn-mini active" type="button" title="Show overlapping atom pairs (<0.85 A) as bright red spheres">Overlaps</button>
                 <button id="btn-metals-3d" class="btn-mini active" type="button" title="Show non-covalent coordinated metal ion(s) as clickable virtual spheres + dashed coordination bonds">Metals</button>
                 <button id="btn-bond-outliers-3d" class="btn-mini" type="button" title="Highlight anomalous covalent bond lengths (short &amp; long, element-pair &amp; bond-order aware; excludes metal coordination; read-only diagnostic)">Bond Outliers</button>
+                <button id="btn-audit-3d" class="btn-mini active" type="button" title="Toggle linked 2D + 3D highlight overlay for the focused Structural Audit finding">Audit Highlight</button>
                 <button id="btn-spin" class="btn-mini" type="button">Spin</button>
                 <button id="btn-reset-3d" class="btn-mini" type="button">Reset</button>
                 <button id="btn-dl-sdf" class="btn-mini btn-accent" type="button" title="Download 3D SDF for the currently displayed PDB, copy/chain, and model">Download 3D SDF</button>
@@ -445,6 +626,7 @@
               <span class="atom-inspector-hint">Click any atom in the 2D graph or 3D viewer to inspect its PDB residue, coordinates, bond lengths &amp; overlaps.</span>
             </div>
             <div id="bond-outliers-panel" class="bond-outliers-panel hidden"></div>
+            <div id="audit-findings-panel" class="audit-findings-panel hidden"></div>
           </div>
 
           <div class="panel">
@@ -534,13 +716,19 @@
           <li><strong>Mixed targets &amp; unambiguous levels:</strong> Copies contacting multiple partner classes (e.g., ribosome complexes contacting both Protein + RNA, or Pol II complexes contacting Protein + DNA) display all contacted partners. The 3D viewer caption always reports the <strong>currently displayed AU copy</strong>, while modal header badges and sidebar filters summarize across all deposited PDBs/copies in that 2D graph.</li>
         </ul>
 
-        <h3>7. Open-Source Filter Code</h3>
+        <h3>7. Atlas-Wide Structural Review &amp; Conformer Diagnostics (Read-Only)</h3>
+        <p>Every atlas 2D graph (<strong>3,022</strong>), PDB instance (<strong>3,922</strong> across <strong>3,596</strong> PDBs), asymmetric-unit copy (<strong>6,745</strong>), and ensemble model (<strong>25,312</strong> conformers; 0 skipped/failed) is audited against deposited 3D geometry, wwPDB <code>_pdbx_validate_*</code> records, <code>_pdbx_unobs_or_zero_occ_*</code> / <code>_pdbx_poly_seq_scheme</code> tables, <code>_struct_conn</code> linkages, and wwPDB CCD non-leaving atom &amp; D/L stereochemical definitions. Findings explicitly separate <strong>Newly Suspected</strong> issues from <strong>Existing Annotations</strong> (such as explicit curator <code>bad for training</code> flags, NMR companion average disclosures, and topology notes) and exclude <strong>Normal Variation</strong> (cis-proline/N-Me amides, chemically displaced crosslink leaving groups, minor &lt;0.10 &Aring; unflagged bond fluctuations, and &gt;0.25 altloc occupancies). No automatic structural repairs, removals, or training exclusions are applied.</p>
+
+        <h3>8. Corpus-Wide PDB Term Coverage &amp; Separate Candidate Review</h3>
+        <p>All <strong>263,763 / 263,763</strong> PDB mmCIF files in the archive (0 errors) and <strong>52,302</strong> wwPDB CCD definitions were scanned across <code>_struct.title</code>, <code>_struct.pdbx_descriptor</code>, <code>_struct_keywords</code>, <code>_entity</code> descriptions/synonyms, <code>_pdbx_molecule_features</code> (BIRD/PRD), <code>_struct_ref</code> (including <code>NOR</code> for NORINE), <code>_chem_comp</code> names/synonyms, <code>_pdbx_struct_mod_residue</code>, <code>_struct_conn</code>, and <code>_citation.title</code>. Synonyms are normalized into <strong>36 positive term families</strong> (preserving original raw terms and counts) alongside <strong>4 documented false-positive confounder classes</strong>, and <strong>222 non-atlas candidate entries</strong> verified by 3D covalent graph analysis are exposed in a dedicated review workspace strictly separate from the confirmed atlas.</p>
+
+        <h3>9. Open-Source Filter Code</h3>
         <p>The complete parallel filter pipeline (<code>build_ccd_index.py</code>, <code>cp_filter.py</code>, <code>run_shard.py</code>, <code>merge_and_group.py</code>) is available at <a href="https://github.com/wdzwjc/pdb-cyclic-peptides/tree/main/filter_code" target="_blank" rel="noopener">github.com/wdzwjc/pdb-cyclic-peptides/tree/main/filter_code</a>.</p>
         <div id="method-summary-box" class="summary-json-box"></div>
       </div>
     </div>
   </div>
 
-  <script src="app.js?v=20261206-2225"></script>
+  <script src="app.js?v=20261206-2345"></script>
 </body>
 </html>
