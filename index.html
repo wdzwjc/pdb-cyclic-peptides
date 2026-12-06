@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261206-1845" />
+  <link rel="stylesheet" href="styles.css?v=20261206-1910" />
   <script src="https://3dmol.org/build/3Dmol-min.js"></script>
 </head>
 <body>
@@ -202,10 +202,13 @@
       </div>
 
       <div class="filter-block">
-        <label class="filter-label" for="receptor-select">Receptor Context</label>
+        <label class="filter-label" for="receptor-select">Target / Receptor Context</label>
         <select id="receptor-select">
-          <option value="all">All</option>
-          <option value="bound">Has Protein-Bound Structure</option>
+          <option value="all">All Contexts</option>
+          <option value="bound">Bound to Any Target (Protein / DNA / RNA)</option>
+          <option value="protein">Protein-Bound</option>
+          <option value="dna">DNA-Bound (Non-Covalent)</option>
+          <option value="rna">RNA-Bound (Non-Covalent)</option>
           <option value="unbound">Has Unbound / Standalone Structure</option>
           <option value="covalent">Covalent to Receptor Protein</option>
           <option value="metal">Has Coordinated Virtual Metal Ion</option>
@@ -318,6 +321,7 @@
             <span id="modal-conf-badge" class="badge"></span>
             <span id="modal-canon-badge" class="badge"></span>
             <span id="modal-vilya-badge" class="badge badge-blue hidden">Vilya Riptides-like</span>
+            <span id="modal-target-badges" class="modal-target-badges"></span>
           </div>
           <p id="modal-name" class="modal-subtitle"></p>
         </div>
@@ -518,13 +522,22 @@
           <li><strong>No Crystallographic Symmetry Expansion &amp; Explicit Disclosures:</strong> Crystallographic symmetry mates are not generated. If a PDB contains same-entity asymmetric-unit chains belonging to a different 2D graph/stereoisomer, incomplete chains excluded due to missing atoms, or an ensemble model missing atoms relative to Model 1 (e.g., <code>2DA8</code> Model 6), the viewer explicitly discloses them and never silently substitutes another copy or model.</li>
         </ul>
 
-        <h3>6. Open-Source Filter Code</h3>
+        <h3>6. Macromolecular Target / Binding Context (Protein, DNA &amp; RNA)</h3>
+        <p>Binding context is evaluated <strong>per asymmetric-unit copy</strong> directly from 3D heavy-atom contacts in Model 1 against non-self polymer subchains (excluding the cyclic peptide's own <code>label_asym_id</code>). Nucleic acids or proteins elsewhere in the PDB without direct contacts never trigger a bound label, and non-covalent target binding never implies a covalent bond:</p>
+        <ul>
+          <li><strong>Protein-bound:</strong> Non-self polypeptide polymer (<code>polypeptide(L/D)</code>, &ge; 50 residues, &gt; 256 heavy atoms) with heavy-atom distance &le; 5.0 &Aring; (or an explicit severed <code>covalent_to_receptor</code> attachment, labeled separately as <strong>Covalent to Protein</strong>).</li>
+          <li><strong>DNA-bound (non-covalent):</strong> Non-self <code>polydeoxyribonucleotide</code> polymer (&ge; 2 nucleotides) or DNA nucleotides in a DNA/RNA hybrid polymer, with &ge; 3 heavy-atom contact pairs &le; 4.5 &Aring; involving &ge; 2 distinct cyclic-peptide heavy atoms.</li>
+          <li><strong>RNA-bound (non-covalent):</strong> Non-self <code>polyribonucleotide</code> polymer (&ge; 2 nucleotides) or RNA nucleotides in a DNA/RNA hybrid polymer, with &ge; 3 heavy-atom contact pairs &le; 4.5 &Aring; involving &ge; 2 distinct cyclic-peptide heavy atoms.</li>
+          <li><strong>Mixed targets &amp; unambiguous levels:</strong> Copies contacting multiple partner classes (e.g., ribosome complexes contacting both Protein + RNA, or Pol II complexes contacting Protein + DNA) display all contacted partners. The 3D viewer caption always reports the <strong>currently displayed AU copy</strong>, while modal header badges and sidebar filters summarize across all deposited PDBs/copies in that 2D graph.</li>
+        </ul>
+
+        <h3>7. Open-Source Filter Code</h3>
         <p>The complete parallel filter pipeline (<code>build_ccd_index.py</code>, <code>cp_filter.py</code>, <code>run_shard.py</code>, <code>merge_and_group.py</code>) is available at <a href="https://github.com/wdzwjc/pdb-cyclic-peptides/tree/main/filter_code" target="_blank" rel="noopener">github.com/wdzwjc/pdb-cyclic-peptides/tree/main/filter_code</a>.</p>
         <div id="method-summary-box" class="summary-json-box"></div>
       </div>
     </div>
   </div>
 
-  <script src="app.js?v=20261206-1855"></script>
+  <script src="app.js?v=20261206-1910"></script>
 </body>
 </html>

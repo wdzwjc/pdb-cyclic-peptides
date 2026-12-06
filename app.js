@@ -678,6 +678,9 @@
       if (state.canon === "noncanon" && it.can !== 0) continue;
 
       if (state.receptor === "bound" && it.b !== 1) continue;
+      if (state.receptor === "protein" && it.bp !== 1) continue;
+      if (state.receptor === "dna" && it.bd !== 1) continue;
+      if (state.receptor === "rna" && it.br !== 1) continue;
       if (state.receptor === "unbound" && it.u !== 1) continue;
       if (state.receptor === "covalent" && it.cov !== 1) continue;
       if (state.receptor === "metal" && !(it.met && it.met.length > 0)) continue;
@@ -861,6 +864,12 @@
         if ((it.nf || 1) > 1) diagPills.push(`<span class="badge badge-warn">${it.nf} FRAGS</span>`);
         if ((it.mr || 0) < 9) diagPills.push(`<span class="badge badge-warn-amber">OPEN RING</span>`);
         if ((it.mbl || 0) > 2.25) diagPills.push(`<span class="badge badge-warn-amber">BOND ${it.mbl}Å</span>`);
+        if (it.bd === 1) {
+          diagPills.push(`<span class="badge badge-dna" title="Group includes at least one non-covalent DNA-bound structure/copy (direct heavy-atom contacts &le; 4.5 &Aring;)">DNA-bound</span>`);
+        }
+        if (it.br === 1) {
+          diagPills.push(`<span class="badge badge-rna" title="Group includes at least one non-covalent RNA-bound structure/copy (direct heavy-atom contacts &le; 4.5 &Aring;)">RNA-bound</span>`);
+        }
         if (it.met && it.met.length > 0) {
           diagPills.push(`<span class="badge badge-metal" title="Non-covalent coordinated metal ion(s) rendered as clickable virtual spheres in 3D (2D graph unchanged)">Virtual Metal: ${escapeHtml(it.met.join(", "))}</span>`);
         }
@@ -1838,12 +1847,104 @@
     $("modal-user-note").value = rev.note || "";
   }
 
+  const PARTNER_META = {
+    protein: { label: "Protein", cls: "badge-blue", rule: "non-self polypeptide >=50 residues & >256 heavy atoms, heavy-atom distance <=5.0 A" },
+    dna: { label: "DNA", cls: "badge-dna", rule: "non-self DNA polymer >=2 nt, >=3 heavy-atom contact pairs <=4.5 A across >=2 CP atoms (non-covalent)" },
+    rna: { label: "RNA", cls: "badge-rna", rule: "non-self RNA polymer >=2 nt, >=3 heavy-atom contact pairs <=4.5 A across >=2 CP atoms (non-covalent)" },
+  };
+
+  function formatPartnersShort(bpList, isCov) {
+    const bp = Array.isArray(bpList) ? bpList : [];
+    const parts = [];
+    if (isCov) parts.push("Cov-Protein");
+    for (const p of bp) {
+      if (p === "protein" && isCov) continue;
+      parts.push((PARTNER_META[p] && PARTNER_META[p].label) || p);
+    }
+    return parts.length ? parts.join("+") : "Unbound";
+  }
+
+  function renderCopyContextHtml(av) {
+    const bp = Array.isArray(av.binding_partners) ? av.binding_partners : (av.has_receptor ? ["protein"] : []);
+    const pchains = av.partner_chains || {};
+    const isCov = Boolean(av.covalent_to_receptor);
+    const copyCh = (av.auth_chains || []).join(", ");
+
+    if (!isCov && bp.length === 0) {
+      return `<span class="badge badge-neutral" title="Displayed AU copy Ch ${escapeHtml(copyCh)} has no direct heavy-atom contacts with non-self Protein (<=5.0 A), DNA, or RNA (<=4.5 A) polymers in the asymmetric unit">Unbound / standalone</span>`;
+    }
+
+    const badges = [];
+    if (isCov) {
+      const chTxt = pchains.protein && pchains.protein.length ? ` (Ch ${pchains.protein.join(", ")})` : "";
+      badges.push(`<span class="badge badge-low" title="Displayed AU copy Ch ${escapeHtml(copyCh)} has an explicit covalent attachment to large receptor protein${escapeHtml(chTxt)}">Covalent to Protein${escapeHtml(chTxt)}</span>`);
+    }
+    for (const p of bp) {
+      if (p === "protein" && isCov) continue;
+      const pm = PARTNER_META[p] || { label: p, cls: "badge-blue", rule: "" };
+      const chList = pchains[p] || [];
+      const chPreview = chList.length > 4 ? `${chList.slice(0, 3).join(", ")}…(+${chList.length - 3})` : chList.join(", ");
+      const chTxt = chPreview ? ` (Ch ${chPreview})` : "";
+      const fullCh = chList.length ? ` chain(s) ${chList.join(", ")}` : "";
+      const title = `Displayed AU copy Ch ${copyCh} directly contacts ${pm.label}${fullCh}: ${pm.rule}`;
+      badges.push(`<span class="badge ${pm.cls}" title="${escapeHtml(title)}">Bound to ${pm.label}${escapeHtml(chTxt)}</span>`);
+    }
+    return `<span class="ctx-badges-wrap">${badges.join("")}</span>`;
+  }
+
+  function renderPdbContextHtml(inst) {
+    const isCov = Boolean(inst.covalent_to_receptor);
+    const bp = Array.isArray(inst.pdb_binding_partners)
+      ? inst.pdb_binding_partners
+      : (Array.isArray(inst.binding_partners) ? inst.binding_partners : (inst.has_receptor ? ["protein"] : []));
+    const varies = Array.isArray(inst.pdb_binding_partners);
+    const pchains = inst.partner_chains || {};
+
+    if (!isCov && bp.length === 0) {
+      return `<span class="badge badge-neutral" title="No direct heavy-atom contacts with non-self Protein, DNA, or RNA polymers in the asymmetric unit">Unbound</span>`;
+    }
+    const badges = [];
+    if (isCov) {
+      badges.push(`<span class="badge badge-low" title="Covalent attachment to large receptor protein">Covalent</span>`);
+    }
+    for (const p of bp) {
+      if (p === "protein" && isCov) continue;
+      const pm = PARTNER_META[p] || { label: p, cls: "badge-blue", rule: "" };
+      const chList = pchains[p] || [];
+      const chNote = chList.length ? ` (default copy contacts Ch ${chList.join(", ")})` : "";
+      badges.push(`<span class="badge ${pm.cls}" title="${escapeHtml(`${pm.label}-bound${chNote}: ${pm.rule}`)}">${pm.label}</span>`);
+    }
+    if (varies && Array.isArray(inst.copies_meta)) {
+      const summary = inst.copies_meta
+        .map((cm) => `Ch ${(cm.ch || []).join(",")}: ${formatPartnersShort(cm.bp, isCov)}`)
+        .join("; ");
+      badges.push(`<span class="ctx-copy-varies" title="Binding context differs across AU copies in this PDB — ${escapeHtml(summary)}">(varies by copy)</span>`);
+    }
+    return `<span class="ctx-badges-wrap">${badges.join("")}</span>`;
+  }
+
+  function renderGroupTargetBadgesHtml(item) {
+    if (!item) return "";
+    const parts = [];
+    if (item.cov === 1) parts.push(`<span class="badge badge-low" title="Group-level summary: at least one PDB/copy in this 2D graph is covalently attached to a receptor protein">Group: Covalent-Protein</span>`);
+    else if (item.bp === 1) parts.push(`<span class="badge badge-blue" title="Group-level summary: at least one PDB/copy in this 2D graph is non-covalently bound to Protein">Group: Protein-bound</span>`);
+    if (item.bd === 1) parts.push(`<span class="badge badge-dna" title="Group-level summary: at least one PDB/copy in this 2D graph is non-covalently bound to DNA (direct heavy-atom contacts <=4.5 A)">Group: DNA-bound</span>`);
+    if (item.br === 1) parts.push(`<span class="badge badge-rna" title="Group-level summary: at least one PDB/copy in this 2D graph is non-covalently bound to RNA (direct heavy-atom contacts <=4.5 A)">Group: RNA-bound</span>`);
+    if (item.u === 1 && parts.length === 0) {
+      parts.push(`<span class="badge badge-neutral" title="Group-level summary: all deposited copies in this 2D graph are unbound / standalone in the asymmetric unit">Group: Unbound</span>`);
+    } else if (item.u === 1 && parts.length > 0) {
+      parts.push(`<span class="badge badge-neutral" title="Group-level summary: this 2D graph also has unbound / standalone PDB structure(s) or AU copy(ies)">+Unbound</span>`);
+    }
+    return parts.join("");
+  }
+
   function populateCopySelector(inst, activeCopyIdx) {
     const sel = $("copy-select");
     if (!sel) return;
     sel.innerHTML = "";
     const nCopies = inst.n_copies || 1;
     const defIdx = inst.default_copy_idx ?? 0;
+    const copiesVaryCtx = Array.isArray(inst.pdb_binding_partners);
     if (nCopies > 1 && Array.isArray(inst.copies_meta) && inst.copies_meta.length === nCopies) {
       inst.copies_meta.forEach((cm, ci) => {
         const opt = document.createElement("option");
@@ -1851,6 +1952,9 @@
         const chStr = (cm.ch || []).join(",");
         const tags = [];
         if (ci === defIdx || cm.def) tags.push("default");
+        if (copiesVaryCtx && Array.isArray(cm.bp)) {
+          tags.push(formatPartnersShort(cm.bp, Boolean(inst.covalent_to_receptor)));
+        }
         if (cm.met && cm.met.length) tags.push(`+${cm.met.join(",")}`);
         if (cm.mbl != null) tags.push(`max ${Number(cm.mbl).toFixed(2)}Å`);
         if (cm.no > 0) tags.push(`${cm.no} outlier${cm.no > 1 ? "s" : ""}`);
@@ -1960,11 +2064,7 @@
 
     // Build exact identity caption + explicit disclosures
     const resTxt = inst.resolution != null ? `${inst.resolution} Å` : "N/A";
-    const ctxTxt = av.covalent_to_receptor
-      ? "Covalent to protein receptor"
-      : av.has_receptor
-      ? "Bound to protein receptor"
-      : "Unbound / standalone";
+    const ctxHtml = renderCopyContextHtml(av);
     const avgFlagHtml = inst.nmr_avg_of
       ? `<span class="badge-nmr-avg" title="${escapeHtml(inst.nmr_avg_note || "")}">${escapeHtml(inst.nmr_avg_type || "NMR avg")} of ${escapeHtml(inst.nmr_avg_of)} (not counted)</span>`
       : "";
@@ -2020,7 +2120,7 @@
           ${copyPillHtml}${modelPillHtml}${avgFlagHtml}${metalFlagHtml}
           <span>&middot; ${escapeHtml(inst.method)} &middot; Res: ${resTxt} &middot; ${escapeHtml(inst.release_date || "")}</span>
         </span>
-        <span>${ctxTxt}</span>
+        <span>${ctxHtml}</span>
       </div>
       ${missingHtml}
       ${curationHtml}
@@ -2069,6 +2169,8 @@
         metals: inst.metals || [],
         map2d: inst.map2d || null,
         has_receptor: Boolean(inst.has_receptor),
+        binding_partners: Array.isArray(inst.binding_partners) ? inst.binding_partners : (inst.has_receptor ? ["protein"] : []),
+        partner_chains: inst.partner_chains || {},
         covalent_to_receptor: Boolean(inst.covalent_to_receptor),
         mean_bfactor: inst.mean_bfactor,
       };
@@ -2091,6 +2193,8 @@
           metals: cObj.metals || [],
           map2d: cObj.map2d || null,
           has_receptor: Boolean(cObj.has_receptor),
+          binding_partners: Array.isArray(cObj.binding_partners) ? cObj.binding_partners : (cObj.has_receptor ? ["protein"] : []),
+          partner_chains: cObj.partner_chains || {},
           covalent_to_receptor: Boolean(inst.covalent_to_receptor),
           mean_bfactor: cObj.mean_bfactor,
         };
@@ -2169,6 +2273,8 @@
       metals: activeMetals,
       map2d: activeMap2d,
       has_receptor: baseCopy.has_receptor,
+      binding_partners: baseCopy.binding_partners,
+      partner_chains: baseCopy.partner_chains,
       covalent_to_receptor: baseCopy.covalent_to_receptor,
       mean_bfactor: baseCopy.mean_bfactor,
       missingAtoms,
@@ -2280,6 +2386,8 @@
     canB.className = `badge ${det.is_canonical ? "badge-canon" : "badge-noncanon"}`;
 
     $("modal-vilya-badge").classList.toggle("hidden", !det.vilya_riptides_like);
+    const tgtEl = $("modal-target-badges");
+    if (tgtEl) tgtEl.innerHTML = renderGroupTargetBadgesHtml(item);
 
     $("modal-svg").innerHTML = svgChunk[gid] || `<span class="svg-placeholder">No 2D SVG</span>`;
 
@@ -2359,11 +2467,7 @@
       const tr = document.createElement("tr");
       tr.dataset.idx = String(idx);
       if (inst.nmr_avg_of) tr.classList.add("nmr-avg-row");
-      const ctxBadge = inst.covalent_to_receptor
-        ? `<span class="badge badge-low">Covalent</span>`
-        : inst.has_receptor
-        ? `<span class="badge badge-blue">Bound</span>`
-        : `<span class="badge badge-neutral">Unbound</span>`;
+      const ctxBadge = renderPdbContextHtml(inst);
       const avgBadge = inst.nmr_avg_of
         ? `<span class="badge-nmr-avg" title="${escapeHtml(inst.nmr_avg_note || "")}">${escapeHtml(inst.nmr_avg_type || "NMR avg")} of ${escapeHtml(inst.nmr_avg_of)}</span>`
         : "";
@@ -2931,6 +3035,7 @@
       const header = [
         "group_id", "confidence", "reason", "canonical", "heavy_atoms", "mol_weight",
         "max_ring_size", "ring_amides", "residues", "n_pdbs", "best_resolution",
+        "protein_bound", "dna_bound", "rna_bound", "unbound", "covalent_to_protein",
         "pdb_ids", "nmr_avg_pdbs_uncounted", "smiles", "inchikey", "name",
       ];
       const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
@@ -2949,6 +3054,11 @@
             it.nr,
             it.np,
             it.res ?? "",
+            it.bp === 1 ? "true" : "false",
+            it.bd === 1 ? "true" : "false",
+            it.br === 1 ? "true" : "false",
+            it.u === 1 ? "true" : "false",
+            it.cov === 1 ? "true" : "false",
             it.all_pdbs.join(";"),
             (it.avg_pdbs || []).join(";"),
             it.smi,
@@ -2975,6 +3085,11 @@
         ring_amides: it.ar,
         residues: it.nr,
         n_pdbs: it.np,
+        protein_bound: it.bp === 1,
+        dna_bound: it.bd === 1,
+        rna_bound: it.br === 1,
+        unbound: it.u === 1,
+        covalent_to_protein: it.cov === 1,
         pdb_ids: it.all_pdbs,
         nmr_avg_pdbs_uncounted: it.avg_pdbs || [],
         best_resolution: it.res,

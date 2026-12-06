@@ -1022,7 +1022,9 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
     # Collect all non-water subchains and all metal ion 3D coordinates (to reject false
     # metal-bridged S-S disulfides in zinc fingers / zinc knuckles / zinc ribbons).
     subchains_by_id: dict[str, SubchainInfo] = {}
-    large_receptor_coords: list[np.ndarray] = []
+    large_receptor_coords: list[tuple[str, str, np.ndarray]] = []
+    dna_receptor_coords: list[tuple[str, str, np.ndarray]] = []
+    rna_receptor_coords: list[tuple[str, str, np.ndarray]] = []
     metal_coords_list: list[tuple[float, float, float]] = []
     metal_atom_keys: set[tuple[str, str, str]] = set()
 
@@ -1116,10 +1118,36 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
             if etype == "polymer" and len(residues_data) >= 4 and (n_heavy / len(residues_data)) < 2.5:
                 continue
 
-            # Track large protein chains (>=50 residues) for bound/unbound annotation
+            # Track DNA / RNA polymer chains (>=2 nucleotides, regardless of heavy-atom count)
+            # for exact 3D heavy-atom contact binding-partner annotation.
+            if ptype == "polydeoxyribonucleotide" and len(residues_data) >= 2:
+                dna_receptor_coords.append((asym_id, chain.name, np.asarray(coords_list, dtype=np.float32)))
+            elif ptype == "polyribonucleotide" and len(residues_data) >= 2:
+                rna_receptor_coords.append((asym_id, chain.name, np.asarray(coords_list, dtype=np.float32)))
+            elif ptype == "polydeoxyribonucleotide/polyribonucleotide hybrid" and len(residues_data) >= 2:
+                hyb_dna_pts: list[tuple[float, float, float]] = []
+                hyb_rna_pts: list[tuple[float, float, float]] = []
+                for rd in residues_data:
+                    rcid = rd["comp_id"]
+                    anames = {t[0].upper() for t in rd["atoms"]}
+                    if rcid in ("DA", "DC", "DG", "DT", "DU", "DI", "5CM", "CBR", "BRU", "5IU"):
+                        is_rna_res = False
+                    elif rcid in ("A", "C", "G", "U", "I", "PSU", "5MU", "H2U", "M2G", "1MA", "7MG"):
+                        is_rna_res = True
+                    else:
+                        is_rna_res = ("O2'" in anames or "O2*" in anames)
+                    target_pts = hyb_rna_pts if is_rna_res else hyb_dna_pts
+                    for t in rd["atoms"]:
+                        target_pts.append((t[2], t[3], t[4]))
+                if hyb_dna_pts:
+                    dna_receptor_coords.append((asym_id, chain.name, np.asarray(hyb_dna_pts, dtype=np.float32)))
+                if hyb_rna_pts:
+                    rna_receptor_coords.append((asym_id, chain.name, np.asarray(hyb_rna_pts, dtype=np.float32)))
+
+            # Track large protein chains (>=50 residues, >256 heavy atoms) for bound/unbound annotation
             if n_heavy > MAX_HEAVY_ATOMS:
                 if ptype in PEPTIDE_POLY_TYPES and len(residues_data) >= 50:
-                    large_receptor_coords.append(np.asarray(coords_list, dtype=np.float32))
+                    large_receptor_coords.append((asym_id, chain.name, np.asarray(coords_list, dtype=np.float32)))
                 subchains_by_id[asym_id] = SubchainInfo(
                     asym_id=asym_id,
                     auth_asym_id=chain.name,
@@ -1832,21 +1860,69 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
         if meta is None:
             meta = _extract_pdb_metadata(block, pdb_id)
 
-        # Check if bound to a protein receptor (>=50 residues within 5.0 A)
-        has_receptor = False
+        # Check per-copy 3D heavy-atom contacts against non-self Protein, DNA, and RNA polymers:
+        #   - Protein: >=50 residues & >256 heavy atoms within 5.0 A (or covalent_to_receptor)
+        #   - DNA / RNA: >=2 nucleotides with >=3 heavy-atom pairs <=4.5 A involving >=2 distinct CP atoms
+        comp_coords = np.array([(a.x, a.y, a.z) for a in atoms], dtype=np.float32)
+        self_asym_set = set(comp_asims_sorted)
+        has_protein_receptor = bool(cov_to_rec)
+        protein_partner_chains: list[str] = []
         if large_receptor_coords:
-            comp_coords = np.array([(a.x, a.y, a.z) for a in atoms], dtype=np.float32)
-            cmin = comp_coords.min(axis=0) - 5.0
-            cmax = comp_coords.max(axis=0) + 5.0
-            for rcoords in large_receptor_coords:
-                mask = np.all((rcoords >= cmin) & (rcoords <= cmax), axis=1)
+            cmin5 = comp_coords.min(axis=0) - 5.0
+            cmax5 = comp_coords.max(axis=0) + 5.0
+            for r_asym, r_auth, rcoords in large_receptor_coords:
+                if r_asym in self_asym_set:
+                    continue
+                mask = np.all((rcoords >= cmin5) & (rcoords <= cmax5), axis=1)
                 if not np.any(mask):
                     continue
                 sub_r = rcoords[mask]
                 diff_r = comp_coords[:, None, :] - sub_r[None, :, :]
                 if float(np.sum(diff_r * diff_r, axis=-1).min()) <= 25.0:
-                    has_receptor = True
-                    break
+                    has_protein_receptor = True
+                    if r_auth not in protein_partner_chains:
+                        protein_partner_chains.append(r_auth)
+
+        def _check_nucleic_contacts(pool: list[tuple[str, str, np.ndarray]]) -> tuple[bool, list[str]]:
+            if not pool:
+                return False, []
+            cmin45 = comp_coords.min(axis=0) - 4.5
+            cmax45 = comp_coords.max(axis=0) + 4.5
+            total_pairs = 0
+            cp_atom_hits: set[int] = set()
+            hit_chains: list[str] = []
+            for r_asym, r_auth, rcoords in pool:
+                if r_asym in self_asym_set:
+                    continue
+                mask = np.all((rcoords >= cmin45) & (rcoords <= cmax45), axis=1)
+                if not np.any(mask):
+                    continue
+                sub_r = rcoords[mask]
+                diff_r = comp_coords[:, None, :] - sub_r[None, :, :]
+                m45 = np.sum(diff_r * diff_r, axis=-1) <= 20.25
+                cnt = int(m45.sum())
+                if cnt > 0:
+                    total_pairs += cnt
+                    cp_atom_hits.update(np.where(m45)[0].tolist())
+                    if r_auth not in hit_chains:
+                        hit_chains.append(r_auth)
+            return (total_pairs >= 3 and len(cp_atom_hits) >= 2), hit_chains
+
+        has_dna_receptor, dna_partner_chains = _check_nucleic_contacts(dna_receptor_coords)
+        has_rna_receptor, rna_partner_chains = _check_nucleic_contacts(rna_receptor_coords)
+        binding_partners: list[str] = []
+        partner_chains: dict[str, list[str]] = {}
+        if has_protein_receptor:
+            binding_partners.append("protein")
+            if protein_partner_chains:
+                partner_chains["protein"] = sorted(protein_partner_chains)
+        if has_dna_receptor:
+            binding_partners.append("dna")
+            partner_chains["dna"] = sorted(dna_partner_chains)
+        if has_rna_receptor:
+            binding_partners.append("rna")
+            partner_chains["rna"] = sorted(rna_partner_chains)
+        has_receptor = bool(binding_partners)
 
         mean_bfactor = round(float(np.mean([a.bfactor for a in atoms])), 2)
         mean_occ = round(float(np.mean([a.occ for a in atoms])), 3)
@@ -1864,7 +1940,12 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
             "entity_types": sorted({sc.entity_type for sc in sc_list if sc.entity_type}),
             "poly_types": sorted({sc.poly_type for sc in sc_list if sc.poly_type}),
             "entity_desc": "; ".join(entity_descs),
-            "has_protein_receptor": has_receptor,
+            "has_protein_receptor": has_protein_receptor,
+            "has_dna_receptor": has_dna_receptor,
+            "has_rna_receptor": has_rna_receptor,
+            "has_receptor": has_receptor,
+            "binding_partners": binding_partners,
+            "partner_chains": partner_chains,
             "mean_bfactor": mean_bfactor,
             "mean_occupancy": mean_occ,
             "trimmed_non_ring_fragments": trimmed_frags,

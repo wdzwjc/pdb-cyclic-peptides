@@ -40,7 +40,7 @@
   "proposed_removal_graphs": 0,
   "manually_removed_count": 91,
   "nmr_average_companion_pdbs": 0,
-  "data_version": "20261206-1845",
+  "data_version": "20261206-1910",
   "metal_coordinated_graphs": 118,
   "metal_coordinated_instances": 132,
   "virtual_metal_ions_total": 174,
@@ -51,5 +51,39 @@
   "multi_model_pdb_entries": 1023,
   "multi_model_instances": 1025,
   "total_copy_model_conformers": 25312,
-  "max_models_in_single_pdb": 100
+  "max_models_in_single_pdb": 100,
+  "binding_context_groups": {
+    "protein_bound": 1842,
+    "dna_bound": 19,
+    "rna_bound": 52,
+    "combinations": {
+      "protein": 1816,
+      "protein+dna": 4,
+      "protein+rna": 22,
+      "unbound": 1135,
+      "rna": 30,
+      "dna": 15
+    }
+  },
+  "binding_context_instances_default_copy": {
+    "protein": 2387,
+    "unbound": 1357,
+    "dna": 56,
+    "protein+dna": 9,
+    "protein+rna": 51,
+    "rna": 62
+  },
+  "binding_context_copies": {
+    "protein": 4311,
+    "unbound": 2167,
+    "dna": 90,
+    "protein+dna": 10,
+    "protein+rna": 72,
+    "rna": 95
+  },
+  "binding_context_pdbs": {
+    "protein_bound": 2230,
+    "dna_bound": 54,
+    "rna_bound": 97
+  }
 }

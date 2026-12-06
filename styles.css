@@ -895,6 +895,33 @@ input:focus, select:focus { outline: none; border-color: var(--blue); }
   font-weight: 600;
   white-space: nowrap;
 }
+.badge-dna {
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+  border: 1px solid rgba(16, 185, 129, 0.42);
+}
+.badge-rna {
+  background: rgba(192, 132, 252, 0.16);
+  color: #e9d5ff;
+  border: 1px solid rgba(192, 132, 252, 0.44);
+}
+.modal-target-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.ctx-badges-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.ctx-copy-varies {
+  font-size: 0.67rem;
+  color: var(--text-muted);
+  font-style: italic;
+}
 
 /* Clickable 2D SVG atoms & synchronized Atom Inspector */
 .panel-hint {
