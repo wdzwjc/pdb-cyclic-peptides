@@ -43,6 +43,8 @@
     highlightRing3D: true,
     showOverlaps3D: true,
     showMetals3D: true,
+    showBondOutliers3D: false,
+    showOutlierCriteria: false,
     reviews: {},              // gid -> { verdict: 'keep'|'remove'|'unsure', note: string, updated: string }
     // Active modal
     currentDetail: null,
@@ -53,8 +55,78 @@
     spinning: false,
     selectedAtomSerial: null, // 1-based serial in current 3D instance
     selectedMetalIdx: null,   // 0-based index into inst.metals
-    parsedMol: null,          // parsed atoms, bonds, overlaps & PDB labels for active instance
+    selectedOutlierKey: null, // "u-v" key of focused anomalous covalent bond
+    parsedMol: null,          // parsed atoms, bonds, overlaps, bondOutliers & PDB labels for active instance
   };
+
+  // Non-covalent metal elements excluded from covalent bond-length outlier diagnostics
+  const METAL_ELEMENT_SET = new Set([
+    "Li","Be","Na","Mg","Al","K","Ca","Sc","Ti","V","Cr","Mn","Fe","Co","Ni","Cu","Zn","Ga",
+    "Rb","Sr","Y","Zr","Nb","Mo","Tc","Ru","Rh","Pd","Ag","Cd","In","Sn","Cs","Ba",
+    "La","Ce","Pr","Nd","Pm","Sm","Eu","Gd","Tb","Dy","Ho","Er","Tm","Yb","Lu",
+    "Hf","Ta","W","Re","Os","Ir","Pt","Au","Hg","Tl","Pb","Bi","Th","U",
+  ]);
+
+  // Element-pair & bond-order-specific covalent length windows [min, max, ideal] in Angstroms
+  // Calibrated to Cordero et al. (2008) / CSD Mogul medians for both short and long outliers.
+  const COVALENT_BOND_BOUNDS = {
+    "C-C-1": [1.28, 1.78, 1.53], "C-C-2": [1.18, 1.52, 1.34], "C-C-3": [1.08, 1.35, 1.20], "C-C-4": [1.22, 1.58, 1.40],
+    "C-N-1": [1.16, 1.72, 1.45], "C-N-2": [1.12, 1.48, 1.28], "C-N-3": [1.05, 1.32, 1.16], "C-N-4": [1.18, 1.55, 1.34],
+    "C-O-1": [1.12, 1.68, 1.43], "C-O-2": [1.08, 1.45, 1.23], "C-O-4": [1.18, 1.55, 1.36],
+    "N-N-1": [1.25, 1.65, 1.42], "N-N-2": [1.12, 1.45, 1.25], "N-N-4": [1.18, 1.52, 1.33],
+    "N-O-1": [1.20, 1.62, 1.40], "N-O-2": [1.08, 1.42, 1.22],
+    "O-O-1": [1.25, 1.68, 1.47],
+    "C-S-1": [1.55, 2.08, 1.82], "C-S-2": [1.45, 1.88, 1.65], "C-S-4": [1.52, 1.95, 1.72],
+    "S-S-1": [1.80, 2.30, 2.04],
+    "O-S-1": [1.30, 1.82, 1.50], "O-S-2": [1.28, 1.72, 1.45],
+    "N-S-1": [1.45, 1.95, 1.66],
+    "O-P-1": [1.32, 1.85, 1.58], "O-P-2": [1.30, 1.75, 1.48],
+    "C-P-1": [1.62, 2.08, 1.84], "N-P-1": [1.48, 1.95, 1.68], "P-S-1": [1.80, 2.28, 2.05],
+    "C-F-1": [1.18, 1.56, 1.35], "C-Cl-1": [1.55, 1.98, 1.76], "Br-C-1": [1.72, 2.15, 1.94], "C-I-1": [1.92, 2.38, 2.14],
+    "C-Se-1": [1.72, 2.18, 1.95], "Se-Se-1": [2.10, 2.58, 2.34], "S-Se-1": [1.95, 2.42, 2.19],
+  };
+
+  const COV_RADII = {
+    C: 0.76, N: 0.71, O: 0.66, S: 1.05, P: 1.07, F: 0.57,
+    Cl: 1.02, Br: 1.20, I: 1.39, Se: 1.20, B: 0.84, Si: 1.11, As: 1.19,
+  };
+
+  const BOND_ORDER_NAME = { 1: "single", 2: "double", 3: "triple", 4: "aromatic" };
+
+  function evaluateCovalentBond(e1, e2, order, dist) {
+    if (METAL_ELEMENT_SET.has(e1) || METAL_ELEMENT_SET.has(e2)) {
+      return { isMetal: true, isOutlier: false, kind: null };
+    }
+    const ord = order >= 1 && order <= 4 ? order : 1;
+    const a = e1 <= e2 ? e1 : e2;
+    const b = e1 <= e2 ? e2 : e1;
+    const key = `${a}-${b}-${ord}`;
+    let min, max, ideal;
+    if (COVALENT_BOND_BOUNDS[key]) {
+      [min, max, ideal] = COVALENT_BOND_BOUNDS[key];
+    } else {
+      const r1 = COV_RADII[e1] || 0.80;
+      const r2 = COV_RADII[e2] || 0.80;
+      const adj = ord === 2 ? 0.16 : ord === 3 ? 0.26 : ord === 4 ? 0.08 : 0.0;
+      ideal = Math.round((r1 + r2 - adj) * 100) / 100;
+      min = Math.round(Math.max(0.85, ideal - 0.25) * 100) / 100;
+      max = Math.round((ideal + 0.28) * 100) / 100;
+    }
+    const isShort = dist < min;
+    const isLong = dist > max;
+    const kind = isLong ? "long" : isShort ? "short" : null;
+    const delta = isLong ? dist - max : isShort ? dist - min : 0;
+    return {
+      isMetal: false,
+      isOutlier: isShort || isLong,
+      kind,
+      min,
+      max,
+      ideal,
+      delta,
+      pairLabel: `${e1}–${e2} ${BOND_ORDER_NAME[ord] || "single"}`,
+    };
+  }
 
   const METAL_COLORS = {
     Fe: "#e06633",
@@ -630,70 +702,148 @@
     if (!molBlock) return null;
     const lines = molBlock.split(/\r?\n/);
     if (lines.length < 5) return null;
-    const nat = parseInt(lines[3].slice(0, 3), 10);
-    const nbd = parseInt(lines[3].slice(3, 6), 10);
-    if (!Number.isFinite(nat) || nat <= 0) return null;
 
     const labels = expandResAtoms(resAtoms);
     const atoms = [null]; // 1-based
     const adj = [null];
-    for (let i = 0; i < nat; i++) {
-      const ln = lines[4 + i] || "";
-      const x = parseFloat(ln.slice(0, 10));
-      const y = parseFloat(ln.slice(10, 20));
-      const z = parseFloat(ln.slice(20, 30));
-      const elem = ln.slice(31, 34).trim();
-      atoms.push({
-        serial: i + 1,
-        elem,
-        x,
-        y,
-        z,
-        charge: 0,
-        pdb: labels[i + 1] || null,
-      });
-      adj.push([]);
-    }
+    const rawBonds = [];
+    let nat = 0;
 
-    const bondMap = new Map();
-    for (let i = 0; i < nbd; i++) {
-      const ln = lines[4 + nat + i] || "";
-      const u = parseInt(ln.slice(0, 3), 10);
-      const v = parseInt(ln.slice(3, 6), 10);
-      const ord = parseInt(ln.slice(6, 9), 10) || 1;
-      if (u >= 1 && u <= nat && v >= 1 && v <= nat && u !== v) {
-        const au = atoms[u];
-        const av = atoms[v];
-        const d = Math.hypot(au.x - av.x, au.y - av.y, au.z - av.z);
-        adj[u].push({ to: v, order: ord, dist: d });
-        adj[v].push({ to: u, order: ord, dist: d });
-        bondMap.set(u < v ? `${u}-${v}` : `${v}-${u}`, { order: ord, dist: d });
+    if ((lines[3] || "").includes("V3000")) {
+      // Parse V3000 CTAB (used for metal-chelators like 1EFD or complex stereochemistry)
+      let inAtom = false;
+      let inBond = false;
+      for (const ln of lines) {
+        if (ln.startsWith("M  V30 BEGIN ATOM")) { inAtom = true; continue; }
+        if (ln.startsWith("M  V30 END ATOM")) { inAtom = false; continue; }
+        if (ln.startsWith("M  V30 BEGIN BOND")) { inBond = true; continue; }
+        if (ln.startsWith("M  V30 END BOND")) { inBond = false; continue; }
+        if (inAtom && ln.startsWith("M  V30 ")) {
+          const parts = ln.slice(7).trim().split(/\s+/);
+          const idx = parseInt(parts[0], 10);
+          const elem = parts[1] || "C";
+          const x = parseFloat(parts[2]);
+          const y = parseFloat(parts[3]);
+          const z = parseFloat(parts[4]);
+          let chg = 0;
+          for (const tok of parts.slice(5)) {
+            if (tok.startsWith("CHG=")) chg = parseInt(tok.slice(4), 10) || 0;
+          }
+          if (idx >= 1) {
+            atoms[idx] = { serial: idx, elem, x, y, z, charge: chg, pdb: labels[idx] || null };
+            adj[idx] = [];
+            if (idx > nat) nat = idx;
+          }
+        } else if (inBond && ln.startsWith("M  V30 ")) {
+          const parts = ln.slice(7).trim().split(/\s+/);
+          const ord = parseInt(parts[1], 10) || 1;
+          const u = parseInt(parts[2], 10);
+          const v = parseInt(parts[3], 10);
+          if (u >= 1 && v >= 1 && u !== v) rawBonds.push([u, v, ord]);
+        }
       }
-    }
+      if (nat <= 0) return null;
+      for (let i = 1; i <= nat; i++) {
+        if (!adj[i]) adj[i] = [];
+      }
+    } else {
+      nat = parseInt(lines[3].slice(0, 3), 10);
+      const nbd = parseInt(lines[3].slice(3, 6), 10);
+      if (!Number.isFinite(nat) || nat <= 0) return null;
 
-    // Parse formal charges from M  CHG lines
-    for (let i = 4 + nat + nbd; i < lines.length; i++) {
-      const ln = lines[i] || "";
-      if (ln.startsWith("M  CHG")) {
-        const parts = ln.slice(6).trim().split(/\s+/).map(Number);
-        const cnt = parts[0] || 0;
-        for (let k = 0; k < cnt; k++) {
-          const idx = parts[1 + 2 * k];
-          const chg = parts[2 + 2 * k];
-          if (idx >= 1 && idx <= nat && Number.isFinite(chg)) {
-            atoms[idx].charge = chg;
+      for (let i = 0; i < nat; i++) {
+        const ln = lines[4 + i] || "";
+        const x = parseFloat(ln.slice(0, 10));
+        const y = parseFloat(ln.slice(10, 20));
+        const z = parseFloat(ln.slice(20, 30));
+        const elem = ln.slice(31, 34).trim();
+        atoms.push({
+          serial: i + 1,
+          elem,
+          x,
+          y,
+          z,
+          charge: 0,
+          pdb: labels[i + 1] || null,
+        });
+        adj.push([]);
+      }
+
+      for (let i = 0; i < nbd; i++) {
+        const ln = lines[4 + nat + i] || "";
+        const u = parseInt(ln.slice(0, 3), 10);
+        const v = parseInt(ln.slice(3, 6), 10);
+        const ord = parseInt(ln.slice(6, 9), 10) || 1;
+        if (u >= 1 && u <= nat && v >= 1 && v <= nat && u !== v) {
+          rawBonds.push([u, v, ord]);
+        }
+      }
+
+      // Parse formal charges from M  CHG lines
+      for (let i = 4 + nat + nbd; i < lines.length; i++) {
+        const ln = lines[i] || "";
+        if (ln.startsWith("M  CHG")) {
+          const parts = ln.slice(6).trim().split(/\s+/).map(Number);
+          const cnt = parts[0] || 0;
+          for (let k = 0; k < cnt; k++) {
+            const idx = parts[1 + 2 * k];
+            const chg = parts[2 + 2 * k];
+            if (idx >= 1 && idx <= nat && Number.isFinite(chg)) {
+              atoms[idx].charge = chg;
+            }
           }
         }
       }
     }
+
+    const seenBonds = new Set();
+    const bondOutliers = [];
+    let totalCovalentBonds = 0;
+    let metalBondCount = 0;
+    for (const [uRaw, vRaw, ord] of rawBonds) {
+      const u = Math.min(uRaw, vRaw);
+      const v = Math.max(uRaw, vRaw);
+      const bKey = `${u}-${v}`;
+      if (seenBonds.has(bKey) || !atoms[u] || !atoms[v]) continue;
+      seenBonds.add(bKey);
+      const au = atoms[u];
+      const av = atoms[v];
+      const d = Math.hypot(au.x - av.x, au.y - av.y, au.z - av.z);
+      const ev = evaluateCovalentBond(au.elem, av.elem, ord, d);
+      if (ev.isMetal) {
+        metalBondCount += 1;
+      } else {
+        totalCovalentBonds += 1;
+      }
+      adj[u].push({ to: v, order: ord, dist: d, outlierKind: ev.kind, isMetal: ev.isMetal });
+      adj[v].push({ to: u, order: ord, dist: d, outlierKind: ev.kind, isMetal: ev.isMetal });
+      if (ev.isOutlier) {
+        bondOutliers.push({
+          key: bKey,
+          u,
+          v,
+          order: ord,
+          dist: d,
+          kind: ev.kind,
+          min: ev.min,
+          max: ev.max,
+          ideal: ev.ideal,
+          delta: ev.delta,
+          pairLabel: ev.pairLabel,
+        });
+      }
+    }
+    bondOutliers.sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
 
     // Find close overlapping atom pairs (< 0.85 A)
     const overlaps = [null];
     for (let i = 1; i <= nat; i++) overlaps.push([]);
     for (let i = 1; i <= nat; i++) {
       const ai = atoms[i];
+      if (!ai) continue;
       for (let j = i + 1; j <= nat; j++) {
         const aj = atoms[j];
+        if (!aj) continue;
         const dx = ai.x - aj.x;
         const dy = ai.y - aj.y;
         const dz = ai.z - aj.z;
@@ -706,7 +856,7 @@
       }
     }
 
-    return { nat, atoms, adj, overlaps };
+    return { nat, atoms, adj, overlaps, bondOutliers, totalCovalentBonds, metalBondCount };
   }
 
   function formatAtomShort(atom) {
@@ -783,6 +933,47 @@
       c.classList.toggle("selected", sel !== null && s === sel);
       c.classList.toggle("neighbor", sel !== null && nbrSet.has(s));
       c.classList.toggle("metal-donor", selM !== null && donorSet.has(s));
+    }
+
+    // Remove any stale 2D anomalous-bond overlay layer before re-drawing
+    const oldOutLayer = svgEl.querySelector(".outlier-2d-layer");
+    if (oldOutLayer) oldOutLayer.remove();
+
+    if (state.showBondOutliers3D && pm && pm.bondOutliers.length > 0 && det && Array.isArray(det.a2d)) {
+      const n2d = Math.floor(det.a2d.length / 2);
+      const map2d = inst && Array.isArray(inst.map2d) && inst.map2d.length === n2d ? inst.map2d : null;
+      const serialTo2d = new Map();
+      for (let i = 0; i < n2d; i++) {
+        const ser = map2d ? map2d[i] : i + 1;
+        serialTo2d.set(ser, [det.a2d[2 * i], det.a2d[2 * i + 1]]);
+      }
+      const ns = "http://www.w3.org/2000/svg";
+      const outLayer = document.createElementNS(ns, "g");
+      outLayer.setAttribute("class", "outlier-2d-layer");
+      for (const o of pm.bondOutliers) {
+        const p1 = serialTo2d.get(o.u);
+        const p2 = serialTo2d.get(o.v);
+        if (!p1 || !p2) continue;
+        const isFoc = state.selectedOutlierKey === o.key;
+        const line = document.createElementNS(ns, "line");
+        line.setAttribute("class", `outlier-2d-line ${o.kind}${isFoc ? " focused" : ""}`);
+        line.setAttribute("x1", String(p1[0]));
+        line.setAttribute("y1", String(p1[1]));
+        line.setAttribute("x2", String(p2[0]));
+        line.setAttribute("y2", String(p2[1]));
+        outLayer.appendChild(line);
+        for (const pt of [p1, p2]) {
+          const dot = document.createElementNS(ns, "circle");
+          dot.setAttribute("class", `outlier-2d-dot ${o.kind}`);
+          dot.setAttribute("cx", String(pt[0]));
+          dot.setAttribute("cy", String(pt[1]));
+          dot.setAttribute("r", isFoc ? "7.5" : "5.8");
+          outLayer.appendChild(dot);
+        }
+      }
+      const hitLayer = svgEl.querySelector(".atom-hit-layer");
+      if (hitLayer) svgEl.insertBefore(outLayer, hitLayer);
+      else svgEl.appendChild(outLayer);
     }
   }
 
@@ -890,10 +1081,15 @@
       ? nbrs
           .map((e) => {
             const na = pm.atoms[e.to];
-            const warn = e.dist > 2.25 || e.dist < 0.9;
+            const warn = Boolean(e.outlierKind);
             const sym = bondOrderSym[e.order] || "–";
             const lbl = na && na.pdb ? `${na.pdb.res}${na.pdb.seq}.${na.pdb.name}` : na ? na.elem : "";
-            return `<button class="atom-nbr-chip ${warn ? "bond-warn" : ""}" data-jump-atom="${e.to}" type="button" title="Click to jump to atom #${e.to}">${sym} #${e.to} ${escapeHtml(lbl)} <b>${e.dist.toFixed(2)}Å</b></button>`;
+            const titleTxt = e.isMetal
+              ? `Metal coordination bond to #${e.to} (excluded from covalent outlier check)`
+              : warn
+              ? `Anomalous ${e.outlierKind} covalent bond to #${e.to} — click to jump`
+              : `Click to jump to atom #${e.to}`;
+            return `<button class="atom-nbr-chip ${warn ? "bond-warn" : ""}" data-jump-atom="${e.to}" type="button" title="${escapeHtml(titleTxt)}">${sym} #${e.to} ${escapeHtml(lbl)} <b>${e.dist.toFixed(2)}Å</b></button>`;
           })
           .join("")
       : `<span class="atom-inspector-hint">Unbonded (isolated atom)</span>`;
@@ -991,6 +1187,138 @@
     sync2DAtomHighlight();
     renderAtomInspector();
     if (state.viewer) apply3DStyle();
+  }
+
+  function formatOutlierAtom(atom) {
+    if (!atom) return "?";
+    if (atom.pdb) {
+      return `#${atom.serial} ${atom.pdb.chain}:${atom.pdb.res}${atom.pdb.seq}.${atom.pdb.name}`;
+    }
+    return `#${atom.serial} ${atom.elem}`;
+  }
+
+  function focusBondOutlier(key) {
+    const pm = state.parsedMol;
+    if (!pm) return;
+    const target = pm.bondOutliers.find((o) => o.key === key);
+    if (!target) return;
+    state.showBondOutliers3D = true;
+    state.selectedOutlierKey = key;
+    state.selectedMetalIdx = null;
+    state.selectedAtomSerial = target.u;
+    sync2DAtomHighlight();
+    renderAtomInspector();
+    renderBondOutliersPanel();
+    if (state.viewer) {
+      apply3DStyle();
+      state.viewer.zoomTo({ index: [target.u - 1, target.v - 1] }, 320);
+      state.viewer.render();
+    }
+  }
+
+  function renderBondOutliersPanel() {
+    const btn = $("btn-bond-outliers-3d");
+    const panel = $("bond-outliers-panel");
+    const det = state.currentDetail;
+    const inst = det && det.instances[state.currentInstIdx];
+    const pm = state.parsedMol;
+    const outs = (pm && pm.bondOutliers) || [];
+    const nOut = outs.length;
+    const nLong = outs.filter((o) => o.kind === "long").length;
+    const nShort = outs.filter((o) => o.kind === "short").length;
+    const nMetalMol = (pm && pm.metalBondCount) || 0;
+    const nVirtMet = ((inst && inst.metals) || []).reduce((acc, m) => acc + ((m.coords && m.coords.length) || 0), 0);
+
+    if (btn) {
+      btn.textContent = `Bond Outliers (${nOut})`;
+      btn.classList.toggle("has-outliers", nOut > 0);
+      btn.classList.toggle("active", state.showBondOutliers3D);
+    }
+    if (!panel) return;
+    if (!state.showBondOutliers3D || !inst || !pm) {
+      panel.classList.add("hidden");
+      panel.innerHTML = "";
+      return;
+    }
+    panel.classList.remove("hidden");
+
+    const pdbLabel = `${inst.pdb_id} (Ch ${inst.auth_chains.join(", ")})`;
+    const parts = [];
+    if (nLong > 0) parts.push(`${nLong} long`);
+    if (nShort > 0) parts.push(`${nShort} short`);
+    const summaryTxt = nOut > 0 ? parts.join(", ") : `0 of ${pm.totalCovalentBonds} covalent bonds`;
+    const metExcl = [];
+    if (nVirtMet > 0) metExcl.push(`${nVirtMet} virtual metal–donor`);
+    if (nMetalMol > 0) metExcl.push(`${nMetalMol} MOL-block metal`);
+    const metNote = metExcl.length ? ` &middot; excl. ${metExcl.join(" + ")} coordination` : "";
+
+    const criteriaHtml = state.showOutlierCriteria
+      ? `<div class="bond-outliers-criteria">
+          <b>Read-only covalent bond diagnostic</b> (does not auto-edit records): evaluates every non-metal covalent bond in the active PDB's MOL block against element-pair &amp; bond-order reference windows (Cordero et al. / CSD Mogul medians) for both <b>short</b> and <b>long</b> outliers — e.g. <code>C–C</code> single 1.28–1.78 &Aring; (double 1.18–1.52, arom 1.22–1.58), <code>C–N</code> single 1.16–1.72 &Aring;, <code>C–O</code> single 1.12–1.68 / double 1.08–1.45 &Aring;, <code>N–N</code> single 1.25–1.65 &Aring;, <code>C–S</code> single 1.55–2.08 &Aring;, <code>S–S</code> 1.80–2.30 &Aring;, plus halogen/P/Se tables and covalent-radius fallback (<code>r1+r2−adj</code>, [&minus;0.25, +0.28] &Aring;). <b>Metal coordination excluded:</b> virtual metal ions (dashed lines) and metal-atom MOL bonds are never flagged as covalent outliers.
+        </div>`
+      : "";
+
+    let bodyHtml = "";
+    if (nOut === 0) {
+      bodyHtml = `<div class="bond-outliers-clean">&#10003; Clean covalent geometry in ${escapeHtml(pdbLabel)}: all ${pm.totalCovalentBonds} covalent bonds fall within element-pair &amp; bond-order reference windows.</div>`;
+    } else {
+      const rowsHtml = outs
+        .map((o) => {
+          const au = pm.atoms[o.u];
+          const av = pm.atoms[o.v];
+          const isFoc = state.selectedOutlierKey === o.key;
+          const sign = o.delta >= 0 ? "+" : "";
+          return `
+            <button class="outlier-row${isFoc ? " focused" : ""}" data-outlier-key="${o.key}" type="button" title="Click to zoom and focus this anomalous bond in 3D &amp; 2D">
+              <span class="outlier-kind ${o.kind}">${o.kind.toUpperCase()}</span>
+              <span class="outlier-atoms">${escapeHtml(formatOutlierAtom(au))} &ndash; ${escapeHtml(formatOutlierAtom(av))}</span>
+              <span class="outlier-pair-type">${escapeHtml(o.pairLabel)}</span>
+              <span class="outlier-dist ${o.kind}">${o.dist.toFixed(2)} &Aring;<span class="outlier-exp">(${o.min.toFixed(2)}–${o.max.toFixed(2)}, ${sign}${o.delta.toFixed(2)})</span></span>
+            </button>
+          `;
+        })
+        .join("");
+      bodyHtml = `<div class="bond-outliers-list">${rowsHtml}</div>`;
+    }
+
+    panel.innerHTML = `
+      <div class="bond-outliers-header">
+        <div class="bond-outliers-title">
+          <span>Anomalous Covalent Bonds &middot; ${escapeHtml(pdbLabel)}</span>
+          <span class="bond-outliers-meta">(${summaryTxt}${metNote} &middot; read-only diagnostic)</span>
+        </div>
+        <div class="bond-outliers-actions">
+          ${nOut > 0 && state.selectedOutlierKey ? `<button id="btn-outlier-reset-view" class="btn-mini" type="button" title="Zoom back to full molecule">Reset View</button>` : ""}
+          <button id="btn-outlier-criteria" class="btn-mini${state.showOutlierCriteria ? " active" : ""}" type="button">${state.showOutlierCriteria ? "Hide Criteria" : "Criteria"}</button>
+        </div>
+      </div>
+      ${criteriaHtml}
+      ${bodyHtml}
+    `;
+
+    const critBtn = $("btn-outlier-criteria");
+    if (critBtn) {
+      critBtn.addEventListener("click", () => {
+        state.showOutlierCriteria = !state.showOutlierCriteria;
+        renderBondOutliersPanel();
+      });
+    }
+    const rstBtn = $("btn-outlier-reset-view");
+    if (rstBtn) {
+      rstBtn.addEventListener("click", () => {
+        state.selectedOutlierKey = null;
+        sync2DAtomHighlight();
+        renderBondOutliersPanel();
+        if (state.viewer) {
+          apply3DStyle();
+          state.viewer.zoomTo();
+          state.viewer.render();
+        }
+      });
+    }
+    for (const row of panel.querySelectorAll("[data-outlier-key]")) {
+      row.addEventListener("click", () => focusBondOutlier(row.dataset.outlierKey));
+    }
   }
 
   function apply3DStyle() {
@@ -1124,6 +1452,51 @@
       });
     }
 
+    // Highlight anomalous covalent bonds (short & long) with cylinders, endpoint halos, and midpoint length labels
+    if (state.showBondOutliers3D && state.parsedMol && state.parsedMol.bondOutliers.length > 0) {
+      const outs = state.parsedMol.bondOutliers;
+      const pm = state.parsedMol;
+      const MAX_AUTO_LABELS = 15;
+      outs.forEach((o, oIdx) => {
+        const au = pm.atoms[o.u];
+        const av = pm.atoms[o.v];
+        if (!au || !av) return;
+        const isFoc = state.selectedOutlierKey === o.key;
+        const isLong = o.kind === "long";
+        const col = isFoc ? (isLong ? "#fde047" : "#f472b6") : (isLong ? "#f59e0b" : "#ec4899");
+        state.viewer.addCylinder({
+          start: { x: au.x, y: au.y, z: au.z },
+          end: { x: av.x, y: av.y, z: av.z },
+          radius: isFoc ? 0.24 : 0.17,
+          fromCap: 1,
+          toCap: 1,
+          color: col,
+          opacity: isFoc ? 0.98 : 0.88,
+          clickable: true,
+          callback: () => focusBondOutlier(o.key),
+        });
+        state.viewer.addStyle(
+          { index: [o.u - 1, o.v - 1] },
+          { sphere: { radius: isFoc ? 0.44 : 0.34, color: col, opacity: isFoc ? 0.85 : 0.68 } }
+        );
+        if (isFoc || oIdx < MAX_AUTO_LABELS) {
+          const mx = (au.x + av.x) / 2;
+          const my = (au.y + av.y) / 2;
+          const mz = (au.z + av.z) / 2;
+          state.viewer.addLabel(`${o.dist.toFixed(2)} Å (${o.kind})`, {
+            position: { x: mx, y: my, z: mz },
+            backgroundColor: isLong ? "#451a03" : "#500724",
+            backgroundOpacity: 0.92,
+            borderColor: col,
+            borderThickness: isFoc ? 2.0 : 1.2,
+            fontColor: isLong ? "#fde68a" : "#fbcfe8",
+            fontSize: isFoc ? 12 : 11,
+            inFront: true,
+          });
+        }
+      });
+    }
+
     state.viewer.render();
   }
 
@@ -1142,9 +1515,11 @@
     const inst = det.instances[idx];
     state.selectedAtomSerial = null;
     state.selectedMetalIdx = null;
+    state.selectedOutlierKey = null;
     state.parsedMol = parseMolBlock(inst.mol_block, inst.res_atoms);
     attach2DAtomHitTargets();
     renderAtomInspector();
+    renderBondOutliersPanel();
 
     const mBtn = $("btn-metals-3d");
     const nMet = (inst.metals || []).length;
@@ -1188,15 +1563,21 @@
     const metalFlagHtml = metalEls.length
       ? `<span class="badge-metal" style="margin-left:5px" title="Non-covalent coordinated virtual metal ion(s) shown in 3D (not part of the 2D covalent graph)">+Virtual ${escapeHtml(metalEls.join(", "))}</span>`
       : "";
+    const curationHtml = inst.curation_override
+      ? `<div class="curation-override-note"><b>Curated Topology Provenance (Raw PDB CCD ${escapeHtml(inst.raw_ccd_id || "—")}):</b> ${escapeHtml(inst.curation_override)}</div>`
+      : "";
     $("viewer-caption").innerHTML = `
-      <span>
-        <b><a href="https://www.rcsb.org/structure/${inst.pdb_id}" target="_blank" rel="noopener">${inst.pdb_id}</a></b>
-        ${avgFlagHtml}${metalFlagHtml}
-        &middot; Chain(s) ${escapeHtml(inst.auth_chains.join(", "))}
-        &middot; ${escapeHtml(inst.method)} &middot; Res: ${resTxt}
-        &middot; ${escapeHtml(inst.release_date || "")}
-      </span>
-      <span>${ctxTxt}</span>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;flex-wrap:wrap">
+        <span>
+          <b><a href="https://www.rcsb.org/structure/${inst.pdb_id}" target="_blank" rel="noopener">${inst.pdb_id}</a></b>
+          ${avgFlagHtml}${metalFlagHtml}
+          &middot; Chain(s) ${escapeHtml(inst.auth_chains.join(", "))}
+          &middot; ${escapeHtml(inst.method)} &middot; Res: ${resTxt}
+          &middot; ${escapeHtml(inst.release_date || "")}
+        </span>
+        <span>${ctxTxt}</span>
+      </div>
+      ${curationHtml}
     `;
 
     // Highlight active row in PDB table & sync select
@@ -1391,7 +1772,13 @@
     document.body.style.overflow = "";
     state.selectedAtomSerial = null;
     state.selectedMetalIdx = null;
+    state.selectedOutlierKey = null;
     state.parsedMol = null;
+    const panel = $("bond-outliers-panel");
+    if (panel) {
+      panel.classList.add("hidden");
+      panel.innerHTML = "";
+    }
     if (state.viewer) {
       state.viewer.removeAllLabels();
       state.viewer.removeAllShapes();
@@ -1684,6 +2071,15 @@
         sync2DAtomHighlight();
         renderAtomInspector();
       }
+      apply3DStyle();
+    });
+    $("btn-bond-outliers-3d").addEventListener("click", () => {
+      state.showBondOutliers3D = !state.showBondOutliers3D;
+      if (!state.showBondOutliers3D) {
+        state.selectedOutlierKey = null;
+      }
+      sync2DAtomHighlight();
+      renderBondOutliersPanel();
       apply3DStyle();
     });
 

@@ -758,9 +758,8 @@ input:focus, select:focus { outline: none; border-color: var(--blue); }
   color: var(--text-muted);
   border-top: 1px solid var(--border);
   display: flex;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
+  flex-direction: column;
+  gap: 4px;
 }
 
 /* Clickable 2D SVG atoms & synchronized Atom Inspector */
@@ -909,6 +908,173 @@ input:focus, select:focus { outline: none; border-color: var(--blue); }
   border-color: rgba(239, 68, 68, 0.8);
   background: rgba(239, 68, 68, 0.2);
   color: #fecaca;
+}
+
+/* Anomalous Covalent Bond Diagnostic Toggle & Panel */
+#btn-bond-outliers-3d.has-outliers {
+  border-color: rgba(245, 158, 11, 0.65);
+  color: #fcd34d;
+  background: rgba(245, 158, 11, 0.14);
+}
+#btn-bond-outliers-3d.has-outliers.active {
+  border-color: #f59e0b;
+  color: #0b1120;
+  background: #f59e0b;
+  font-weight: 700;
+}
+.bond-outliers-panel {
+  border-top: 1px solid var(--border);
+  background: #0b1222;
+  padding: 10px 14px;
+  font-size: 0.77rem;
+}
+.bond-outliers-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.bond-outliers-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: #e2e8f0;
+}
+.bond-outliers-meta {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  font-weight: 400;
+}
+.bond-outliers-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.bond-outliers-criteria {
+  background: #0f172a;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  margin: 6px 0 8px 0;
+  font-size: 0.72rem;
+  color: #cbd5e1;
+  line-height: 1.45;
+}
+.bond-outliers-criteria code {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.69rem;
+  color: #93c5fd;
+}
+.bond-outliers-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 190px;
+  overflow-y: auto;
+}
+.outlier-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  background: #0f172a;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 9px;
+  color: #e2e8f0;
+  cursor: pointer;
+  font-size: 0.74rem;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+.outlier-row:hover {
+  border-color: #f59e0b;
+  background: rgba(245, 158, 11, 0.08);
+}
+.outlier-row.focused {
+  border-color: #fde047;
+  background: rgba(245, 158, 11, 0.16);
+  box-shadow: 0 0 0 1px rgba(253, 224, 71, 0.35);
+}
+.outlier-kind {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.66rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  letter-spacing: 0.03em;
+}
+.outlier-kind.long {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fcd34d;
+  border: 1px solid rgba(245, 158, 11, 0.5);
+}
+.outlier-kind.short {
+  background: rgba(236, 72, 153, 0.2);
+  color: #f9a8d4;
+  border: 1px solid rgba(236, 72, 153, 0.55);
+}
+.outlier-atoms {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.72rem;
+  color: #f1f5f9;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.outlier-pair-type {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.69rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.outlier-dist {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.74rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.outlier-dist.long { color: #fbbf24; }
+.outlier-dist.short { color: #f472b6; }
+.outlier-exp {
+  font-weight: 400;
+  font-size: 0.68rem;
+  color: var(--text-muted);
+  margin-left: 4px;
+}
+.bond-outliers-clean {
+  color: #86efac;
+  font-size: 0.74rem;
+  padding: 2px 0;
+}
+.outlier-2d-line {
+  pointer-events: none;
+  stroke-linecap: round;
+}
+.outlier-2d-line.long { stroke: #f59e0b; stroke-width: 5.2; stroke-opacity: 0.78; }
+.outlier-2d-line.short { stroke: #ec4899; stroke-width: 5.2; stroke-opacity: 0.82; }
+.outlier-2d-line.focused { stroke-width: 7.4; stroke-opacity: 0.96; }
+.outlier-2d-dot {
+  pointer-events: none;
+  fill: none;
+  stroke-width: 2.2;
+}
+.outlier-2d-dot.long { stroke: #f59e0b; }
+.outlier-2d-dot.short { stroke: #ec4899; }
+.curation-override-note {
+  margin-top: 6px;
+  padding: 6px 9px;
+  background: rgba(56, 189, 248, 0.1);
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  border-radius: 6px;
+  color: #bae6fd;
+  font-size: 0.72rem;
+  line-height: 1.4;
 }
 
 .pdb-table-wrap { max-height: 260px; overflow-y: auto; }

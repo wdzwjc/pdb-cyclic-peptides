@@ -1357,6 +1357,15 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
                 if ccd and ccd["bonds"]:
                     raw_ccd_bonds = []
                     for a1_name, a2_name, order, arom in ccd["bonds"]:
+                        # Documented upstream wwPDB/EBI CCD regioisomer misassignment in 4CPS (1T8):
+                        # De Rosa et al. (J. Med. Chem. 2014, 57, 6444; SI DOI 10.1021/jm500434q.s001,
+                        # pp. S6-S7, S11, S16, S23, S29) show 4CPS is compound 10a (4-(pyridin-4-yl)benzyl),
+                        # whereas CCD 1T8 was derived from 4CPT (compound 10b, 4-(pyridin-3-yl)benzyl).
+                        # Anchoring 4CPS's para-N onto 1T8's NBG shifted pyridine atom names by +1 vertex
+                        # (CBU-CAQ = 1.395 A true ipso bond; CBU-CBT = 2.417 A 1,3-diagonal). Preserve
+                        # deposited 3D coordinates and raw atom names verbatim while reconnecting CBU-CAQ.
+                        if pdb_id == "4CPS" and cid == "1T8" and {a1_name, a2_name} == {"CBU", "CBT"}:
+                            a1_name, a2_name = "CBU", "CAQ"
                         if a1_name in local_map and a2_name in local_map:
                             u_i, v_i = local_map[a1_name], local_map[a2_name]
                             au, av = atoms[u_i], atoms[v_i]

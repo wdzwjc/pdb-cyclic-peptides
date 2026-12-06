@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261205-1958" />
+  <link rel="stylesheet" href="styles.css?v=20261206-1342" />
   <script src="https://3dmol.org/build/3Dmol-min.js"></script>
 </head>
 <body>
@@ -408,6 +408,7 @@
                 <button id="btn-ring-3d" class="btn-mini active" type="button" title="Highlight macrocycle ring atoms in bright gold/cyan and dim side chains">Ring 3D</button>
                 <button id="btn-overlaps-3d" class="btn-mini active" type="button" title="Show overlapping atom pairs (<0.85 A) as bright red spheres">Overlaps</button>
                 <button id="btn-metals-3d" class="btn-mini active" type="button" title="Show non-covalent coordinated metal ion(s) as clickable virtual spheres + dashed coordination bonds">Metals</button>
+                <button id="btn-bond-outliers-3d" class="btn-mini" type="button" title="Highlight anomalous covalent bond lengths (short &amp; long, element-pair &amp; bond-order aware; excludes metal coordination; read-only diagnostic)">Bond Outliers</button>
                 <button id="btn-spin" class="btn-mini" type="button">Spin</button>
                 <button id="btn-reset-3d" class="btn-mini" type="button">Reset</button>
                 <button id="btn-dl-sdf" class="btn-mini btn-accent" type="button">Download 3D SDF</button>
@@ -418,6 +419,7 @@
             <div id="atom-inspector" class="atom-inspector">
               <span class="atom-inspector-hint">Click any atom in the 2D graph or 3D viewer to inspect its PDB residue, coordinates, bond lengths &amp; overlaps.</span>
             </div>
+            <div id="bond-outliers-panel" class="bond-outliers-panel hidden"></div>
           </div>
 
           <div class="panel">
@@ -483,13 +485,20 @@
         <h3>3. 2D Molecular Graph Grouping</h3>
         <p>All experimental instances are standardized with RDKit (uncharged, stereochemistry assigned from 3D PDB coordinates) and grouped by <strong>canonical isomeric SMILES</strong>. Stereoisomers sharing the same 2D connectivity (<code>canonical_connectivity_smiles</code>) are cross-linked inside the detail inspector.</p>
 
-        <h3>4. Open-Source Filter Code</h3>
+        <h3>4. Anomalous Covalent Bond Length Diagnostic (Read-Only Viewer Tool)</h3>
+        <p>Inside the 3D detail inspector, the <strong>Bond Outliers</strong> toggle performs a strictly <strong>read-only, client-side geometric check</strong> on the currently displayed PDB structure/model without modifying deposited coordinates or atlas records. Each covalent bond in the active MOL block is checked for both <strong>short</strong> and <strong>long</strong> deviations against element-pair and bond-order-specific reference windows calibrated to standard covalent bond lengths (Cordero et al. / CSD Mogul medians):</p>
+        <ul>
+          <li><strong>Common peptide &amp; organic pairs:</strong> <code>C–C</code> single 1.28–1.78 &Aring; (double 1.18–1.52, triple 1.08–1.35, aromatic 1.22–1.58); <code>C–N</code> single 1.16–1.72 &Aring; (double 1.12–1.48, aromatic 1.18–1.55); <code>C–O</code> single 1.12–1.68 &Aring; (double 1.08–1.45); <code>N–N</code> single 1.25–1.65 &Aring;; <code>N–O</code> single 1.20–1.62 &Aring;; <code>C–S</code> single 1.55–2.08 &Aring;; <code>S–S</code> disulfide 1.80–2.30 &Aring;; <code>S–O</code> 1.30–1.82 &Aring;; <code>P–O</code> 1.32–1.85 &Aring;; <code>C–F/Cl/Br/I/Se</code> and <code>Se–Se</code> element-specific windows; other non-metal pairs fall back to covalent-radius sum <code>r1 + r2 &minus; order_adj</code> with <code>[&minus;0.25, +0.28] &Aring;</code> tolerance.</li>
+          <li><strong>Metal coordination excluded:</strong> Non-covalent virtual coordinated metal ions (rendered separately as metallic spheres with dashed coordination lines) and any metal-atom coordination bonds embedded inside chelator MOL blocks (e.g., Ga/Ln-DOTA) are explicitly distinguished and excluded from covalent bond outlier counts.</li>
+        </ul>
+
+        <h3>5. Open-Source Filter Code</h3>
         <p>The complete parallel filter pipeline (<code>build_ccd_index.py</code>, <code>cp_filter.py</code>, <code>run_shard.py</code>, <code>merge_and_group.py</code>) is available at <a href="https://github.com/wdzwjc/pdb-cyclic-peptides/tree/main/filter_code" target="_blank" rel="noopener">github.com/wdzwjc/pdb-cyclic-peptides/tree/main/filter_code</a>.</p>
         <div id="method-summary-box" class="summary-json-box"></div>
       </div>
     </div>
   </div>
 
-  <script src="app.js?v=20261205-1958"></script>
+  <script src="app.js?v=20261206-1342"></script>
 </body>
 </html>
