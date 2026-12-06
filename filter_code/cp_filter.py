@@ -1492,14 +1492,25 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
             if sc.poly_type == "cyclic-pseudo-peptide":
                 has_gapped_cyclic_annot = True
 
-        def _lookup_atom(asym: str, seq: str, atom_name: str, auth_a: str, auth_s: str) -> int | None:
-            idx = atom_lookup.get((asym, seq, atom_name))
-            if idx is not None:
+        def _lookup_atom(asym: str, seq: str, atom_name: str, auth_a: str, auth_s: str, comp_id: str = "") -> int | None:
+            # For branched carbohydrate / multi-residue non-polymer subchains (e.g. Decaplanin BGC-RAM
+            # disaccharide in 1HH3/1HHC/1HHF/1HHA), label_seq_id is empty ("."), so (asym, "", atom_name)
+            # collides across distinct monosaccharides. Prefer auth_asym/auth_seq whenever seq is empty.
+            if seq:
+                idx = atom_lookup.get((asym, seq, atom_name))
+                if idx is not None and (not comp_id or atoms[idx].comp_id == comp_id):
+                    return idx
+            idx = atom_lookup_auth.get((auth_a, auth_s, atom_name))
+            if idx is not None and (not comp_id or atoms[idx].comp_id == comp_id):
                 return idx
             idx = atom_lookup_asym_atom.get((asym, atom_name))
-            if idx is not None:
+            if idx is not None and (not comp_id or atoms[idx].comp_id == comp_id):
                 return idx
-            return atom_lookup_auth.get((auth_a, auth_s, atom_name))
+            if not seq:
+                idx = atom_lookup.get((asym, seq, atom_name))
+                if idx is not None and (not comp_id or atoms[idx].comp_id == comp_id):
+                    return idx
+            return None
 
         # Process 'covale' before 'disulf' so true thioacetal C-S bonds (e.g. Echinomycin N2C.CB-NCY.SG)
         # saturate sulfur valence before evaluating any spurious automated 'disulf' S-S records.
@@ -1510,8 +1521,8 @@ def scan_mmcif_file(cif_path: Path, ccd_index: dict[str, dict]) -> list[dict[str
         disulf_conns = [c for c in intra_small_conns if c["type"] == "disulf"]
 
         def _validate_conn(c: dict) -> tuple[bool, int | None, int | None, float]:
-            u = _lookup_atom(c["a1"], c["s1"], c["at1"], c["auth_a1"], c["auth_s1"])
-            v = _lookup_atom(c["a2"], c["s2"], c["at2"], c["auth_a2"], c["auth_s2"])
+            u = _lookup_atom(c["a1"], c["s1"], c["at1"], c["auth_a1"], c["auth_s1"], c.get("c1", ""))
+            v = _lookup_atom(c["a2"], c["s2"], c["at2"], c["auth_a2"], c["auth_s2"], c.get("c2", ""))
             if u is None or v is None or u == v:
                 return True, u, v, 0.0
             au, av = atoms[u], atoms[v]
