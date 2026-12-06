@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261206-1342" />
+  <link rel="stylesheet" href="styles.css?v=20261206-1845" />
   <script src="https://3dmol.org/build/3Dmol-min.js"></script>
 </head>
 <body>
@@ -398,7 +398,6 @@
             <div class="panel-header viewer-header">
               <span>Interactive 3D Coordinates</span>
               <div class="viewer-controls">
-                <select id="conformer-select" aria-label="Select PDB conformer"></select>
                 <div class="style-btns">
                   <button class="btn-mini style-btn active" data-style="stick" type="button">Stick</button>
                   <button class="btn-mini style-btn" data-style="ballstick" type="button">Ball+Stick</button>
@@ -411,8 +410,27 @@
                 <button id="btn-bond-outliers-3d" class="btn-mini" type="button" title="Highlight anomalous covalent bond lengths (short &amp; long, element-pair &amp; bond-order aware; excludes metal coordination; read-only diagnostic)">Bond Outliers</button>
                 <button id="btn-spin" class="btn-mini" type="button">Spin</button>
                 <button id="btn-reset-3d" class="btn-mini" type="button">Reset</button>
-                <button id="btn-dl-sdf" class="btn-mini btn-accent" type="button">Download 3D SDF</button>
+                <button id="btn-dl-sdf" class="btn-mini btn-accent" type="button" title="Download 3D SDF for the currently displayed PDB, copy/chain, and model">Download 3D SDF</button>
               </div>
+            </div>
+            <div class="viewer-selector-bar" aria-label="Structure, copy, and model selectors">
+              <label class="selector-group">
+                <span class="selector-label">PDB</span>
+                <select id="conformer-select" aria-label="Select PDB entry"></select>
+              </label>
+              <label class="selector-group">
+                <span class="selector-label">AU Copy</span>
+                <select id="copy-select" aria-label="Select asymmetric-unit copy or chain"></select>
+              </label>
+              <div class="selector-group">
+                <span class="selector-label">Model</span>
+                <div class="model-step-wrap">
+                  <button id="btn-model-prev" class="btn-mini btn-step" type="button" title="Previous deposited model">&lsaquo;</button>
+                  <select id="model-select" aria-label="Select deposited NMR or ensemble model"></select>
+                  <button id="btn-model-next" class="btn-mini btn-step" type="button" title="Next deposited model">&rsaquo;</button>
+                </div>
+              </div>
+              <span id="viewer-load-status" class="viewer-load-status hidden"></span>
             </div>
             <div id="viewer-3d" class="viewer-3d"></div>
             <div id="viewer-caption" class="viewer-caption"></div>
@@ -432,7 +450,8 @@
                 <thead>
                   <tr>
                     <th>PDB</th>
-                    <th>Chains</th>
+                    <th>AU Copies / Chains</th>
+                    <th>Models</th>
                     <th>Method</th>
                     <th>Res (&Aring;)</th>
                     <th>Date</th>
@@ -492,13 +511,20 @@
           <li><strong>Metal coordination excluded:</strong> Non-covalent virtual coordinated metal ions (rendered separately as metallic spheres with dashed coordination lines) and any metal-atom coordination bonds embedded inside chelator MOL blocks (e.g., Ga/Ln-DOTA) are explicitly distinguished and excluded from covalent bond outlier counts.</li>
         </ul>
 
-        <h3>5. Open-Source Filter Code</h3>
+        <h3>5. Asymmetric-Unit Copies, NMR Ensemble Models &amp; Symmetry Mates</h3>
+        <ul>
+          <li><strong>All Asymmetric-Unit (AU) Copies Preserved (No Caps):</strong> Every deposited asymmetric-unit molecular copy matching a given 2D graph in a PDB entry is preserved and selectable via the <strong>AU Copy</strong> dropdown without inflating unique 2D graph or unique PDB counts. Curated representative copies remain the initial default; non-default copies are lazy-loaded per group on demand.</li>
+          <li><strong>All Deposited NMR / Multi-Model Ensembles:</strong> For multi-model depositions (e.g., solution NMR ensembles), all deposited models (Models 1..<em>K</em>) are preserved per copy and selectable via the <strong>Model</strong> selector and step buttons (defaulting to Model 1). Switching copies or models synchronously updates the 3D coordinates, Atom Inspector, virtual metals, Bond Outliers distances, and 3D SDF download.</li>
+          <li><strong>No Crystallographic Symmetry Expansion &amp; Explicit Disclosures:</strong> Crystallographic symmetry mates are not generated. If a PDB contains same-entity asymmetric-unit chains belonging to a different 2D graph/stereoisomer, incomplete chains excluded due to missing atoms, or an ensemble model missing atoms relative to Model 1 (e.g., <code>2DA8</code> Model 6), the viewer explicitly discloses them and never silently substitutes another copy or model.</li>
+        </ul>
+
+        <h3>6. Open-Source Filter Code</h3>
         <p>The complete parallel filter pipeline (<code>build_ccd_index.py</code>, <code>cp_filter.py</code>, <code>run_shard.py</code>, <code>merge_and_group.py</code>) is available at <a href="https://github.com/wdzwjc/pdb-cyclic-peptides/tree/main/filter_code" target="_blank" rel="noopener">github.com/wdzwjc/pdb-cyclic-peptides/tree/main/filter_code</a>.</p>
         <div id="method-summary-box" class="summary-json-box"></div>
       </div>
     </div>
   </div>
 
-  <script src="app.js?v=20261206-1342"></script>
+  <script src="app.js?v=20261206-1845"></script>
 </body>
 </html>

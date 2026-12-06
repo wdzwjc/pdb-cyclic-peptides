@@ -15,6 +15,10 @@
     svgCache: new Map(),      // chunkId -> { id: svgStr }
     svgInFlight: new Map(),
     detailCache: new Map(),   // chunkId -> { id: detailObj }
+    copiesCache: new Map(),   // gid -> { pdb_id: { copyIdxStr: copyObj } }
+    copiesInFlight: new Map(),
+    ensemblesCache: new Map(), // gid -> { pdb_id: { model_nums, copies: { copyIdxStr: ensObj } } }
+    ensemblesInFlight: new Map(),
     // Filters
     search: "",
     conf: "all",              // all | high | low | review | removed
@@ -50,6 +54,10 @@
     currentDetail: null,
     currentFilteredPos: -1,
     currentInstIdx: 0,
+    currentCopyIdx: 0,
+    currentModelIdx: 0,
+    activeView: null,         // resolved active (PDB, copy, model) geometry & metadata
+    displaySeq: 0,            // monotonic request counter to prevent async race conditions
     viewer: null,
     style3d: "stick",
     spinning: false,
@@ -265,6 +273,317 @@
     const data = await res.json();
     state.detailCache.set(chunkId, data);
     return data;
+  }
+
+  async function loadGroupCopies(gid) {
+    if (state.copiesCache.has(gid)) return state.copiesCache.get(gid);
+    if (state.copiesInFlight.has(gid)) return state.copiesInFlight.get(gid);
+    const qv = state.dataVersion ? `?v=${state.dataVersion}` : "";
+    const fname = `data/copies/${encodeURIComponent(gid)}.json${qv}`;
+    const p = fetch(fname)
+      .then((r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status} loading copies for ${gid}`);
+        return r.json();
+      })
+      .then((data) => {
+        state.copiesCache.set(gid, data);
+        state.copiesInFlight.delete(gid);
+        return data;
+      })
+      .catch((err) => {
+        state.copiesInFlight.delete(gid);
+        throw err;
+      });
+    state.copiesInFlight.set(gid, p);
+    return p;
+  }
+
+  async function loadGroupEnsembles(gid) {
+    if (state.ensemblesCache.has(gid)) return state.ensemblesCache.get(gid);
+    if (state.ensemblesInFlight.has(gid)) return state.ensemblesInFlight.get(gid);
+    const qv = state.dataVersion ? `?v=${state.dataVersion}` : "";
+    const fname = `data/ensembles/${encodeURIComponent(gid)}.json${qv}`;
+    const p = fetch(fname)
+      .then((r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status} loading ensemble models for ${gid}`);
+        return r.json();
+      })
+      .then((data) => {
+        state.ensemblesCache.set(gid, data);
+        state.ensemblesInFlight.delete(gid);
+        return data;
+      })
+      .catch((err) => {
+        state.ensemblesInFlight.delete(gid);
+        throw err;
+      });
+    state.ensemblesInFlight.set(gid, p);
+    return p;
+  }
+
+  function setViewerLoadStatus(text, isError = false) {
+    const el = $("viewer-load-status");
+    if (!el) return;
+    if (!text) {
+      el.textContent = "";
+      el.classList.add("hidden");
+      el.classList.remove("error");
+      return;
+    }
+    el.textContent = text;
+    el.classList.remove("hidden");
+    el.classList.toggle("error", Boolean(isError));
+  }
+
+  function getActiveView() {
+    if (state.activeView) return state.activeView;
+    const det = state.currentDetail;
+    return det && det.instances[state.currentInstIdx] ? det.instances[state.currentInstIdx] : null;
+  }
+
+  function fmtCoord10(v) {
+    const s = Number(v).toFixed(4);
+    return s.length >= 10 ? s.slice(0, 10) : s.padStart(10, " ");
+  }
+
+  function packResAtomsFromExpanded(expandedList) {
+    const packed = [];
+    for (const item of expandedList) {
+      if (!item) continue;
+      const tok = item.occ < 0.995 ? `${item.name}@${item.occ.toFixed(2)}` : item.name;
+      const last = packed[packed.length - 1];
+      if (last && last[0] === item.chain && last[1] === item.res && last[2] === item.seq) {
+        last[3].push(tok);
+      } else {
+        packed.push([item.chain, item.res, item.seq, [tok]]);
+      }
+    }
+    return packed;
+  }
+
+  /**
+   * Apply deposited coordinates of another model onto a copy's base V2000/V3000 MOL block.
+   * Never silently substitutes Model 1 coordinates: if any atoms are missing (null) in the
+   * deposited model (e.g., 2DA8 Model 6), those atoms and incident bonds are omitted cleanly
+   * and returned in `origToNew` so 2D mapping, ring atoms, metals, and Atom Inspector stay exact.
+   */
+  function applyModelCoordsToMolBlock(baseMolBlock, flatCoords, baseResAtoms, baseRingAtoms, baseMetals, baseMap2d) {
+    if (!baseMolBlock || !Array.isArray(flatCoords)) {
+      return null;
+    }
+    const lines = baseMolBlock.split(/\r?\n/);
+    if (lines.length < 5) return null;
+    const isV3000 = (lines[3] || "").includes("V3000");
+
+    // Detect whether any coordinate is null/non-finite (genuine missing atoms in deposited model)
+    const natCoord = Math.floor(flatCoords.length / 3);
+    const presentMask = new Array(natCoord).fill(true);
+    let nPresent = 0;
+    for (let i = 0; i < natCoord; i++) {
+      const x = flatCoords[3 * i];
+      const y = flatCoords[3 * i + 1];
+      const z = flatCoords[3 * i + 2];
+      const ok = x !== null && y !== null && z !== null && Number.isFinite(Number(x)) && Number.isFinite(Number(y)) && Number.isFinite(Number(z));
+      presentMask[i] = ok;
+      if (ok) nPresent += 1;
+    }
+    const hasMissing = nPresent < natCoord;
+
+    if (!hasMissing) {
+      // Fast exact in-place coordinate replacement (preserving all topology, bonds, charges)
+      if (isV3000) {
+        const out = [];
+        let inAtom = false;
+        for (const ln of lines) {
+          if (ln.startsWith("M  V30 BEGIN ATOM")) { inAtom = true; out.push(ln); continue; }
+          if (ln.startsWith("M  V30 END ATOM")) { inAtom = false; out.push(ln); continue; }
+          if (inAtom && ln.startsWith("M  V30 ")) {
+            const parts = ln.slice(7).trim().split(/\s+/);
+            const idx = parseInt(parts[0], 10);
+            if (idx >= 1 && idx <= natCoord) {
+              const i0 = idx - 1;
+              parts[2] = Number(flatCoords[3 * i0]).toFixed(4);
+              parts[3] = Number(flatCoords[3 * i0 + 1]).toFixed(4);
+              parts[4] = Number(flatCoords[3 * i0 + 2]).toFixed(4);
+              out.push("M  V30 " + parts.join(" "));
+              continue;
+            }
+          }
+          out.push(ln);
+        }
+        return {
+          mol_block: out.join("\n"),
+          res_atoms: baseResAtoms,
+          ring_atoms: baseRingAtoms,
+          metals: baseMetals,
+          map2d: baseMap2d,
+        };
+      } else {
+        const nat = parseInt(lines[3].slice(0, 3), 10);
+        if (nat !== natCoord) return null;
+        const out = lines.slice(0, 4);
+        for (let i = 0; i < nat; i++) {
+          const ln = lines[4 + i] || "";
+          out.push(
+            fmtCoord10(flatCoords[3 * i]) +
+            fmtCoord10(flatCoords[3 * i + 1]) +
+            fmtCoord10(flatCoords[3 * i + 2]) +
+            ln.slice(30)
+          );
+        }
+        for (let i = 4 + nat; i < lines.length; i++) out.push(lines[i]);
+        return {
+          mol_block: out.join("\n"),
+          res_atoms: baseResAtoms,
+          ring_atoms: baseRingAtoms,
+          metals: baseMetals,
+          map2d: baseMap2d,
+        };
+      }
+    }
+
+    // Missing atoms present in deposited model: build clean subset MOL block without substituting Model 1 coords
+    const origToNew = new Map();
+    let nextSerial = 1;
+    for (let i = 0; i < natCoord; i++) {
+      if (presentMask[i]) {
+        origToNew.set(i + 1, nextSerial);
+        nextSerial += 1;
+      }
+    }
+
+    let subMolBlock = "";
+    if (!isV3000) {
+      const nat = parseInt(lines[3].slice(0, 3), 10);
+      const nbd = parseInt(lines[3].slice(3, 6), 10);
+      if (nat !== natCoord) return null;
+      const newAtomLines = [];
+      for (let i = 0; i < nat; i++) {
+        if (!presentMask[i]) continue;
+        const ln = lines[4 + i] || "";
+        newAtomLines.push(
+          fmtCoord10(flatCoords[3 * i]) +
+          fmtCoord10(flatCoords[3 * i + 1]) +
+          fmtCoord10(flatCoords[3 * i + 2]) +
+          ln.slice(30)
+        );
+      }
+      const newBondLines = [];
+      for (let i = 0; i < nbd; i++) {
+        const ln = lines[4 + nat + i] || "";
+        const u = parseInt(ln.slice(0, 3), 10);
+        const v = parseInt(ln.slice(3, 6), 10);
+        const nu = origToNew.get(u);
+        const nv = origToNew.get(v);
+        if (nu && nv) {
+          newBondLines.push(String(nu).padStart(3, " ") + String(nv).padStart(3, " ") + ln.slice(6));
+        }
+      }
+      const tailLines = [];
+      for (let i = 4 + nat + nbd; i < lines.length; i++) {
+        const ln = lines[i] || "";
+        if (ln.startsWith("M  CHG")) {
+          const parts = ln.slice(6).trim().split(/\s+/).map(Number);
+          const cnt = parts[0] || 0;
+          const kept = [];
+          for (let k = 0; k < cnt; k++) {
+            const nu = origToNew.get(parts[1 + 2 * k]);
+            if (nu) kept.push([nu, parts[2 + 2 * k]]);
+          }
+          if (kept.length > 0) {
+            const pairs = kept.map(([a, c]) => `${String(a).padStart(4, " ")}${String(c).padStart(4, " ")}`).join("");
+            tailLines.push(`M  CHG${String(kept.length).padStart(3, " ")}${pairs}`);
+          }
+        } else {
+          tailLines.push(ln);
+        }
+      }
+      const countsLine = String(newAtomLines.length).padStart(3, " ") + String(newBondLines.length).padStart(3, " ") + lines[3].slice(6);
+      subMolBlock = [...lines.slice(0, 3), countsLine, ...newAtomLines, ...newBondLines, ...tailLines].join("\n");
+    } else {
+      // V3000 subsetting
+      const out = [];
+      let inAtom = false;
+      let inBond = false;
+      let bondCounter = 0;
+      const keptBonds = [];
+      const keptAtoms = [];
+      for (const ln of lines) {
+        if (ln.startsWith("M  V30 BEGIN ATOM")) { inAtom = true; continue; }
+        if (ln.startsWith("M  V30 END ATOM")) { inAtom = false; continue; }
+        if (ln.startsWith("M  V30 BEGIN BOND")) { inBond = true; continue; }
+        if (ln.startsWith("M  V30 END BOND")) { inBond = false; continue; }
+        if (inAtom && ln.startsWith("M  V30 ")) {
+          const parts = ln.slice(7).trim().split(/\s+/);
+          const idx = parseInt(parts[0], 10);
+          const ni = origToNew.get(idx);
+          if (ni) {
+            const i0 = idx - 1;
+            parts[0] = String(ni);
+            parts[2] = Number(flatCoords[3 * i0]).toFixed(4);
+            parts[3] = Number(flatCoords[3 * i0 + 1]).toFixed(4);
+            parts[4] = Number(flatCoords[3 * i0 + 2]).toFixed(4);
+            keptAtoms.push("M  V30 " + parts.join(" "));
+          }
+        } else if (inBond && ln.startsWith("M  V30 ")) {
+          const parts = ln.slice(7).trim().split(/\s+/);
+          const nu = origToNew.get(parseInt(parts[2], 10));
+          const nv = origToNew.get(parseInt(parts[3], 10));
+          if (nu && nv) {
+            bondCounter += 1;
+            parts[0] = String(bondCounter);
+            parts[2] = String(nu);
+            parts[3] = String(nv);
+            keptBonds.push("M  V30 " + parts.join(" "));
+          }
+        }
+      }
+      for (const ln of lines) {
+        if (ln.startsWith("M  V30 COUNTS")) {
+          const p = ln.slice(13).trim().split(/\s+/);
+          p[0] = String(keptAtoms.length);
+          p[1] = String(keptBonds.length);
+          out.push("M  V30 COUNTS " + p.join(" "));
+        } else if (ln.startsWith("M  V30 BEGIN ATOM")) {
+          out.push(ln, ...keptAtoms);
+        } else if (ln.startsWith("M  V30 BEGIN BOND")) {
+          out.push(ln, ...keptBonds);
+        } else if ((ln.startsWith("M  V30 ") && !ln.startsWith("M  V30 BEGIN") && !ln.startsWith("M  V30 END") && !ln.startsWith("M  V30 COUNTS"))) {
+          // skip old atom/bond body lines
+        } else {
+          out.push(ln);
+        }
+      }
+      subMolBlock = out.join("\n");
+    }
+
+    const expOrig = expandResAtoms(baseResAtoms);
+    const keptExp = [];
+    for (let i = 1; i <= natCoord; i++) {
+      if (origToNew.has(i)) keptExp.push(expOrig[i] || null);
+    }
+    const subResAtoms = packResAtomsFromExpanded(keptExp);
+    const subRing = (baseRingAtoms || []).map((s) => origToNew.get(s)).filter((x) => x != null);
+    const subMetals = (baseMetals || []).map((m) => ({
+      ...m,
+      coords: (m.coords || [])
+        .map(([s, d]) => [origToNew.get(s), d])
+        .filter(([ns]) => ns != null),
+    })).filter((m) => m.coords.length > 0);
+    const subMap2d = [];
+    const n2dLen = baseMap2d ? baseMap2d.length : natCoord;
+    for (let i = 0; i < n2dLen; i++) {
+      const origSer = baseMap2d ? baseMap2d[i] : i + 1;
+      subMap2d.push(origToNew.get(origSer) || 0);
+    }
+
+    return {
+      mol_block: subMolBlock,
+      res_atoms: subResAtoms,
+      ring_atoms: subRing,
+      metals: subMetals,
+      map2d: subMap2d,
+    };
   }
 
   function updateSliderVisual() {
@@ -870,7 +1189,7 @@
 
   function attach2DAtomHitTargets() {
     const det = state.currentDetail;
-    const inst = det && det.instances[state.currentInstIdx];
+    const av = getActiveView();
     const svgEl = $("modal-svg").querySelector("svg");
     if (!svgEl || !det || !Array.isArray(det.a2d) || det.a2d.length < 2) return;
 
@@ -882,13 +1201,14 @@
     layer.setAttribute("class", "atom-hit-layer");
 
     const n2d = Math.floor(det.a2d.length / 2);
-    const map2d = inst && Array.isArray(inst.map2d) && inst.map2d.length === n2d ? inst.map2d : null;
+    const map2d = av && Array.isArray(av.map2d) && av.map2d.length === n2d ? av.map2d : null;
     const pm = state.parsedMol;
 
     for (let i = 0; i < n2d; i++) {
       const cx = det.a2d[2 * i];
       const cy = det.a2d[2 * i + 1];
       const serial3d = map2d ? map2d[i] : i + 1;
+      if (!serial3d || serial3d <= 0) continue;
       const c = document.createElementNS(ns, "circle");
       c.setAttribute("class", "atom-hit");
       c.setAttribute("cx", String(cx));
@@ -918,15 +1238,15 @@
     const sel = state.selectedAtomSerial;
     const selM = state.selectedMetalIdx;
     const det = state.currentDetail;
-    const inst = det && det.instances[state.currentInstIdx];
+    const av = getActiveView();
     const pm = state.parsedMol;
     const nbrSet = new Set();
     if (sel && pm && pm.adj[sel]) {
       for (const e of pm.adj[sel]) nbrSet.add(e.to);
     }
     const donorSet = new Set();
-    if (selM !== null && inst && Array.isArray(inst.metals) && inst.metals[selM]) {
-      for (const [aSer] of inst.metals[selM].coords) donorSet.add(aSer);
+    if (selM !== null && av && Array.isArray(av.metals) && av.metals[selM]) {
+      for (const [aSer] of av.metals[selM].coords) donorSet.add(aSer);
     }
     for (const c of svgEl.querySelectorAll(".atom-hit")) {
       const s = Number(c.dataset.serial);
@@ -941,11 +1261,11 @@
 
     if (state.showBondOutliers3D && pm && pm.bondOutliers.length > 0 && det && Array.isArray(det.a2d)) {
       const n2d = Math.floor(det.a2d.length / 2);
-      const map2d = inst && Array.isArray(inst.map2d) && inst.map2d.length === n2d ? inst.map2d : null;
+      const map2d = av && Array.isArray(av.map2d) && av.map2d.length === n2d ? av.map2d : null;
       const serialTo2d = new Map();
       for (let i = 0; i < n2d; i++) {
         const ser = map2d ? map2d[i] : i + 1;
-        serialTo2d.set(ser, [det.a2d[2 * i], det.a2d[2 * i + 1]]);
+        if (ser > 0) serialTo2d.set(ser, [det.a2d[2 * i], det.a2d[2 * i + 1]]);
       }
       const ns = "http://www.w3.org/2000/svg";
       const outLayer = document.createElementNS(ns, "g");
@@ -983,9 +1303,8 @@
     const sel = state.selectedAtomSerial;
     const selM = state.selectedMetalIdx;
     const pm = state.parsedMol;
-    const det = state.currentDetail;
-    const inst = det && det.instances[state.currentInstIdx];
-    const metals = (inst && inst.metals) || [];
+    const av = getActiveView();
+    const metals = (av && av.metals) || [];
 
     // Case A: Virtual coordinated metal ion selected
     if (selM !== null && metals[selM]) {
@@ -1174,9 +1493,8 @@
   }
 
   function selectMetal(metalIdx, forceSelect = false) {
-    const det = state.currentDetail;
-    const inst = det && det.instances[state.currentInstIdx];
-    const metals = (inst && inst.metals) || [];
+    const av = getActiveView();
+    const metals = (av && av.metals) || [];
     if (metalIdx == null || !metals[metalIdx]) return;
     if (!forceSelect && state.selectedMetalIdx === metalIdx) {
       clearAtomSelection();
@@ -1221,13 +1539,14 @@
     const panel = $("bond-outliers-panel");
     const det = state.currentDetail;
     const inst = det && det.instances[state.currentInstIdx];
+    const av = getActiveView();
     const pm = state.parsedMol;
     const outs = (pm && pm.bondOutliers) || [];
     const nOut = outs.length;
     const nLong = outs.filter((o) => o.kind === "long").length;
     const nShort = outs.filter((o) => o.kind === "short").length;
     const nMetalMol = (pm && pm.metalBondCount) || 0;
-    const nVirtMet = ((inst && inst.metals) || []).reduce((acc, m) => acc + ((m.coords && m.coords.length) || 0), 0);
+    const nVirtMet = ((av && av.metals) || []).reduce((acc, m) => acc + ((m.coords && m.coords.length) || 0), 0);
 
     if (btn) {
       btn.textContent = `Bond Outliers (${nOut})`;
@@ -1235,14 +1554,17 @@
       btn.classList.toggle("active", state.showBondOutliers3D);
     }
     if (!panel) return;
-    if (!state.showBondOutliers3D || !inst || !pm) {
+    if (!state.showBondOutliers3D || !inst || !av || !pm) {
       panel.classList.add("hidden");
       panel.innerHTML = "";
       return;
     }
     panel.classList.remove("hidden");
 
-    const pdbLabel = `${inst.pdb_id} (Ch ${inst.auth_chains.join(", ")})`;
+    const chStr = (av.auth_chains || inst.auth_chains || []).join(", ");
+    const modSuffix = av.nModels > 1 ? ` · Model ${av.modelNum}/${av.nModels}` : "";
+    const copySuffix = av.nCopies > 1 ? ` · Copy ${av.copyIdx + 1}/${av.nCopies}` : "";
+    const pdbLabel = `${inst.pdb_id} (Ch ${chStr}${copySuffix}${modSuffix})`;
     const parts = [];
     if (nLong > 0) parts.push(`${nLong} long`);
     if (nShort > 0) parts.push(`${nShort} short`);
@@ -1323,10 +1645,18 @@
 
   function apply3DStyle() {
     if (!state.viewer) return;
-    const det = state.currentDetail;
-    const inst = det && det.instances[state.currentInstIdx];
-    const ringIdx = ((inst && inst.ring_atoms) || []).map((s) => s - 1).filter((i) => i >= 0);
-    const overlapIdx = ((inst && inst.overlap_atoms) || []).map((s) => s - 1).filter((i) => i >= 0);
+    const av = getActiveView();
+    const ringIdx = ((av && av.ring_atoms) || []).map((s) => s - 1).filter((i) => i >= 0);
+    // Compute overlap atom indices dynamically from the active copy+model parsedMol so model switching updates overlaps live!
+    const overlapSet = new Set();
+    if (state.parsedMol && Array.isArray(state.parsedMol.overlaps)) {
+      for (let i = 1; i <= state.parsedMol.nat; i++) {
+        if (state.parsedMol.overlaps[i] && state.parsedMol.overlaps[i].length > 0) {
+          overlapSet.add(i - 1);
+        }
+      }
+    }
+    const overlapIdx = [...overlapSet];
 
     state.viewer.removeAllLabels();
     state.viewer.removeAllShapes();
@@ -1411,7 +1741,7 @@
     }
 
     // Render non-covalent coordinated metal ion(s) as clickable virtual spheres + dashed coordination bonds
-    const metals = (inst && inst.metals) || [];
+    const metals = (av && av.metals) || [];
     if (state.showMetals3D && metals.length > 0 && state.parsedMol) {
       metals.forEach((m, mIdx) => {
         const isSel = state.selectedMetalIdx === mIdx;
@@ -1508,21 +1838,99 @@
     $("modal-user-note").value = rev.note || "";
   }
 
-  function display3DInstance(idx) {
-    const det = state.currentDetail;
-    if (!det || !det.instances[idx]) return;
-    state.currentInstIdx = idx;
-    const inst = det.instances[idx];
-    state.selectedAtomSerial = null;
+  function populateCopySelector(inst, activeCopyIdx) {
+    const sel = $("copy-select");
+    if (!sel) return;
+    sel.innerHTML = "";
+    const nCopies = inst.n_copies || 1;
+    const defIdx = inst.default_copy_idx ?? 0;
+    if (nCopies > 1 && Array.isArray(inst.copies_meta) && inst.copies_meta.length === nCopies) {
+      inst.copies_meta.forEach((cm, ci) => {
+        const opt = document.createElement("option");
+        opt.value = String(ci);
+        const chStr = (cm.ch || []).join(",");
+        const tags = [];
+        if (ci === defIdx || cm.def) tags.push("default");
+        if (cm.met && cm.met.length) tags.push(`+${cm.met.join(",")}`);
+        if (cm.mbl != null) tags.push(`max ${Number(cm.mbl).toFixed(2)}Å`);
+        if (cm.no > 0) tags.push(`${cm.no} outlier${cm.no > 1 ? "s" : ""}`);
+        if (cm.ov > 0) tags.push(`${cm.ov} overlap${cm.ov > 1 ? "s" : ""}`);
+        opt.textContent = `Copy ${ci + 1}/${nCopies}: Ch ${chStr}${tags.length ? ` (${tags.join(", ")})` : ""}`;
+        sel.appendChild(opt);
+      });
+      sel.disabled = false;
+      sel.value = String(activeCopyIdx);
+    } else {
+      const dispCh = (inst.displayed_chains || inst.auth_chains || []).join(",");
+      const opt = document.createElement("option");
+      opt.value = "0";
+      opt.textContent = `Ch ${dispCh || "—"} (1/1)`;
+      sel.appendChild(opt);
+      sel.disabled = true;
+      sel.value = "0";
+    }
+  }
+
+  function populateModelSelector(inst, copyIdx, activeModelIdx) {
+    const sel = $("model-select");
+    const prevBtn = $("btn-model-prev");
+    const nextBtn = $("btn-model-next");
+    if (!sel) return;
+    sel.innerHTML = "";
+    const nModels = inst.n_models || 1;
+    const modelNums = Array.isArray(inst.model_nums) && inst.model_nums.length === nModels
+      ? inst.model_nums
+      : Array.from({ length: nModels }, (_, i) => String(i + 1));
+    const missSum = inst.missing_model_summary || {};
+
+    modelNums.forEach((mn, mi) => {
+      const opt = document.createElement("option");
+      opt.value = String(mi);
+      const missCnt = missSum[`${copyIdx}:${mn}`];
+      const missSuffix = missCnt ? ` (missing ${missCnt} atoms)` : "";
+      opt.textContent = nModels > 1 ? `Model ${mn} / ${nModels}${missSuffix}` : `Model ${mn} / 1`;
+      sel.appendChild(opt);
+    });
+    sel.disabled = nModels <= 1;
+    sel.value = String(Math.max(0, Math.min(nModels - 1, activeModelIdx)));
+    if (prevBtn) {
+      prevBtn.classList.toggle("hidden", nModels <= 1);
+      prevBtn.disabled = nModels <= 1 || activeModelIdx <= 0;
+    }
+    if (nextBtn) {
+      nextBtn.classList.toggle("hidden", nModels <= 1);
+      nextBtn.disabled = nModels <= 1 || activeModelIdx >= nModels - 1;
+    }
+  }
+
+  function syncModelStepButtons(inst, activeModelIdx) {
+    const nModels = inst.n_models || 1;
+    const prevBtn = $("btn-model-prev");
+    const nextBtn = $("btn-model-next");
+    if (prevBtn) prevBtn.disabled = nModels <= 1 || activeModelIdx <= 0;
+    if (nextBtn) nextBtn.disabled = nModels <= 1 || activeModelIdx >= nModels - 1;
+  }
+
+  function renderResolvedActiveView(av, inst, { keepAtomSelection = false } = {}) {
+    const prevAtomSerial = keepAtomSelection ? state.selectedAtomSerial : null;
+    state.activeView = av;
+    state.currentCopyIdx = av.copyIdx;
+    state.currentModelIdx = av.modelIdx;
     state.selectedMetalIdx = null;
     state.selectedOutlierKey = null;
-    state.parsedMol = parseMolBlock(inst.mol_block, inst.res_atoms);
+    state.parsedMol = parseMolBlock(av.mol_block, av.res_atoms);
+    state.selectedAtomSerial =
+      prevAtomSerial && state.parsedMol && state.parsedMol.atoms[prevAtomSerial]
+        ? prevAtomSerial
+        : null;
+
     attach2DAtomHitTargets();
+    sync2DAtomHighlight();
     renderAtomInspector();
     renderBondOutliersPanel();
 
     const mBtn = $("btn-metals-3d");
-    const nMet = (inst.metals || []).length;
+    const nMet = (av.metals || []).length;
     if (mBtn) {
       mBtn.textContent = nMet > 0 ? `Metals (${nMet})` : "Metals";
       mBtn.classList.toggle("active", state.showMetals3D && nMet > 0);
@@ -1535,8 +1943,8 @@
     }
     state.viewer.clear();
 
-    if (inst.mol_block) {
-      state.viewer.addModel(inst.mol_block, "sdf");
+    if (av.mol_block) {
+      state.viewer.addModel(av.mol_block, "sdf");
       state.viewer.setClickable({}, true, (atom) => {
         if (!atom || atom.index == null) return;
         const ser = Number(atom.index) + 1;
@@ -1550,41 +1958,255 @@
       state.viewer.render();
     }
 
+    // Build exact identity caption + explicit disclosures
     const resTxt = inst.resolution != null ? `${inst.resolution} Å` : "N/A";
-    const ctxTxt = inst.covalent_to_receptor
+    const ctxTxt = av.covalent_to_receptor
       ? "Covalent to protein receptor"
-      : inst.has_receptor
+      : av.has_receptor
       ? "Bound to protein receptor"
       : "Unbound / standalone";
     const avgFlagHtml = inst.nmr_avg_of
       ? `<span class="badge-nmr-avg" title="${escapeHtml(inst.nmr_avg_note || "")}">${escapeHtml(inst.nmr_avg_type || "NMR avg")} of ${escapeHtml(inst.nmr_avg_of)} (not counted)</span>`
       : "";
-    const metalEls = [...new Set((inst.metals || []).map((m) => m.el))];
+    const metalEls = [...new Set((av.metals || []).map((m) => m.el))];
     const metalFlagHtml = metalEls.length
       ? `<span class="badge-metal" style="margin-left:5px" title="Non-covalent coordinated virtual metal ion(s) shown in 3D (not part of the 2D covalent graph)">+Virtual ${escapeHtml(metalEls.join(", "))}</span>`
       : "";
+
+    const dispChStr = (av.auth_chains || []).join(", ");
+    const copyPillHtml = av.nCopies > 1
+      ? `<span class="active-identity-pill" title="Asymmetric-unit copy ${av.copyIdx + 1} of ${av.nCopies} (all AU copies: ${escapeHtml(inst.auth_chains.join(", "))}; no symmetry expansion)">Displaying Ch ${escapeHtml(dispChStr)} (Copy ${av.copyIdx + 1}/${av.nCopies}${av.isDefaultCopy ? ", default" : ""})</span>`
+      : `<span class="active-identity-pill">Displaying Ch ${escapeHtml(dispChStr)} (1/1)</span>`;
+    const modelPillHtml = av.nModels > 1
+      ? `<span class="active-model-pill" title="Deposited ensemble model ${escapeHtml(av.modelNum)} of ${av.nModels}">Model ${escapeHtml(av.modelNum)}/${av.nModels}</span>`
+      : `<span class="active-model-pill">Model ${escapeHtml(av.modelNum)}/1</span>`;
+
     const curationHtml = inst.curation_override
-      ? `<div class="curation-override-note"><b>Curated Topology Provenance (Raw PDB CCD ${escapeHtml(inst.raw_ccd_id || "—")}):</b> ${escapeHtml(inst.curation_override)}</div>`
+      ? `<div class="curation-override-note"><b>Curated Topology / Default Provenance${inst.raw_ccd_id ? ` (Raw PDB CCD ${escapeHtml(inst.raw_ccd_id)})` : ""}:</b> ${escapeHtml(inst.curation_override)}</div>`
       : "";
+
+    let missingHtml = "";
+    if (av.missingAtoms && av.missingAtoms.length > 0) {
+      const groupedRes = [...new Set(av.missingAtoms.map((s) => {
+        const p = s.split(":");
+        return p.length >= 3 ? `${p[0]}:${p[1]}${p[2]}` : s;
+      }))];
+      const preview = groupedRes.slice(0, 12).join(", ") + (groupedRes.length > 12 ? `, … (+${groupedRes.length - 12} more residues)` : "");
+      missingHtml = `<div class="missing-atoms-warning"><b>Incomplete Deposited Model:</b> Model ${escapeHtml(av.modelNum)} of ${escapeHtml(inst.pdb_id)} (Ch ${escapeHtml(dispChStr)}) is missing <b>${av.missingAtoms.length}</b> heavy atom${av.missingAtoms.length > 1 ? "s" : ""} relative to Model 1 (${escapeHtml(preview)}). Only the ${state.parsedMol ? state.parsedMol.nat : "?"} atoms actually deposited in Model ${escapeHtml(av.modelNum)} are shown &amp; exported — no Model 1 coordinates were substituted.</div>`;
+    }
+
+    const sibParts = [];
+    if (Array.isArray(inst.sibling_other_groups) && inst.sibling_other_groups.length > 0) {
+      const itemsHtml = inst.sibling_other_groups.map((s) => {
+        const links = s.gids.map((g) => `<button class="sibling-jump-btn" data-jump-gid="${escapeHtml(g)}" type="button">${escapeHtml(g)}</button>`).join("");
+        return `Ch ${escapeHtml(s.ch)} (${links})`;
+      });
+      sibParts.push(`<span><b>Same-entity AU copies in other 2D graph(s)/stereoisomers:</b> ${itemsHtml.join(", ")}.</span>`);
+    }
+    if (Array.isArray(inst.sibling_incomplete) && inst.sibling_incomplete.length > 0) {
+      const itemsTxt = inst.sibling_incomplete
+        .map((s) => `Ch ${escapeHtml(s.ch)} (${s.nh} vs ${s.ref} heavy atoms)`)
+        .join(", ");
+      sibParts.push(`<span><b>Absent/incomplete same-entity AU chain(s) excluded from this 2D graph:</b> ${itemsTxt}.</span>`);
+    }
+    const sibHtml = sibParts.length
+      ? `<div class="sibling-disclosure-note">${sibParts.join(" ")}</div>`
+      : "";
+
     $("viewer-caption").innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;flex-wrap:wrap">
-        <span>
+        <span style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">
           <b><a href="https://www.rcsb.org/structure/${inst.pdb_id}" target="_blank" rel="noopener">${inst.pdb_id}</a></b>
-          ${avgFlagHtml}${metalFlagHtml}
-          &middot; Chain(s) ${escapeHtml(inst.auth_chains.join(", "))}
-          &middot; ${escapeHtml(inst.method)} &middot; Res: ${resTxt}
-          &middot; ${escapeHtml(inst.release_date || "")}
+          ${copyPillHtml}${modelPillHtml}${avgFlagHtml}${metalFlagHtml}
+          <span>&middot; ${escapeHtml(inst.method)} &middot; Res: ${resTxt} &middot; ${escapeHtml(inst.release_date || "")}</span>
         </span>
         <span>${ctxTxt}</span>
       </div>
+      ${missingHtml}
       ${curationHtml}
+      ${sibHtml}
     `;
 
-    // Highlight active row in PDB table & sync select
-    $("conformer-select").value = String(idx);
-    for (const tr of $("modal-pdb-tbody").querySelectorAll("tr")) {
-      tr.classList.toggle("active-row", Number(tr.dataset.idx) === idx);
+    for (const btn of $("viewer-caption").querySelectorAll("[data-jump-gid]")) {
+      btn.addEventListener("click", () => openDetailModal(btn.dataset.jumpGid));
     }
+
+    // Sync selectors & PDB table highlight
+    $("conformer-select").value = String(state.currentInstIdx);
+    if ($("copy-select")) $("copy-select").value = String(av.copyIdx);
+    if ($("model-select")) $("model-select").value = String(av.modelIdx);
+    syncModelStepButtons(inst, av.modelIdx);
+    for (const tr of $("modal-pdb-tbody").querySelectorAll("tr")) {
+      tr.classList.toggle("active-row", Number(tr.dataset.idx) === state.currentInstIdx);
+    }
+  }
+
+  async function resolveAndRenderSelection(instIdx, copyIdx, modelIdx, { keepAtomSelection = false } = {}) {
+    const det = state.currentDetail;
+    if (!det || !det.instances[instIdx]) return;
+    const inst = det.instances[instIdx];
+    const reqSeq = ++state.displaySeq;
+
+    const nCopies = inst.n_copies || 1;
+    const defIdx = inst.default_copy_idx ?? 0;
+    const safeCopyIdx = Math.max(0, Math.min(nCopies - 1, copyIdx));
+    const nModels = inst.n_models || 1;
+    const modelNums = Array.isArray(inst.model_nums) && inst.model_nums.length === nModels
+      ? inst.model_nums
+      : Array.from({ length: nModels }, (_, i) => String(i + 1));
+    const safeModelIdx = Math.max(0, Math.min(nModels - 1, modelIdx));
+    const modelNum = modelNums[safeModelIdx] || "1";
+
+    // Step 1: Resolve base copy (Model 1) — default copy is already inline; non-default copies lazy-load
+    let baseCopy = null;
+    if (safeCopyIdx === defIdx) {
+      baseCopy = {
+        auth_chains: inst.displayed_chains || inst.auth_chains || [],
+        asym_ids: inst.asym_ids || [],
+        mol_block: inst.mol_block,
+        res_atoms: inst.res_atoms || [],
+        ring_atoms: inst.ring_atoms || [],
+        metals: inst.metals || [],
+        map2d: inst.map2d || null,
+        has_receptor: Boolean(inst.has_receptor),
+        covalent_to_receptor: Boolean(inst.covalent_to_receptor),
+        mean_bfactor: inst.mean_bfactor,
+      };
+    } else {
+      setViewerLoadStatus(`Loading AU Copy ${safeCopyIdx + 1}/${nCopies}…`);
+      try {
+        const copiesData = await loadGroupCopies(det.id);
+        if (reqSeq !== state.displaySeq) return;
+        const pdbCopies = copiesData && copiesData[inst.pdb_id];
+        const cObj = pdbCopies && pdbCopies[String(safeCopyIdx)];
+        if (!cObj || !cObj.mol_block) {
+          throw new Error(`Copy ${safeCopyIdx + 1} unavailable for ${inst.pdb_id}`);
+        }
+        baseCopy = {
+          auth_chains: cObj.auth_chains || [],
+          asym_ids: cObj.asym_ids || [],
+          mol_block: cObj.mol_block,
+          res_atoms: cObj.res_atoms || [],
+          ring_atoms: cObj.ring_atoms || [],
+          metals: cObj.metals || [],
+          map2d: cObj.map2d || null,
+          has_receptor: Boolean(cObj.has_receptor),
+          covalent_to_receptor: Boolean(inst.covalent_to_receptor),
+          mean_bfactor: cObj.mean_bfactor,
+        };
+      } catch (err) {
+        if (reqSeq !== state.displaySeq) return;
+        setViewerLoadStatus(`Failed to load Copy ${safeCopyIdx + 1}: ${err.message} (no substitution)`, true);
+        if (state.activeView && $("copy-select")) $("copy-select").value = String(state.activeView.copyIdx);
+        return;
+      }
+    }
+
+    // Step 2: If Model > 1, lazy-load ensemble coordinates for this exact (PDB, copy)
+    let activeMolBlock = baseCopy.mol_block;
+    let activeResAtoms = baseCopy.res_atoms;
+    let activeRingAtoms = baseCopy.ring_atoms;
+    let activeMetals = baseCopy.metals;
+    let activeMap2d = baseCopy.map2d;
+    let missingAtoms = [];
+
+    if (safeModelIdx > 0 && nModels > 1) {
+      setViewerLoadStatus(`Loading Model ${modelNum}/${nModels}…`);
+      try {
+        const ensData = await loadGroupEnsembles(det.id);
+        if (reqSeq !== state.displaySeq) return;
+        const pdbEns = ensData && ensData[inst.pdb_id];
+        const copyEns = pdbEns && pdbEns.copies && pdbEns.copies[String(safeCopyIdx)];
+        const flatCoords = copyEns && copyEns.coords && copyEns.coords[modelNum];
+        if (!copyEns || !Array.isArray(flatCoords)) {
+          throw new Error(`Model ${modelNum} coordinates unavailable for ${inst.pdb_id} Copy ${safeCopyIdx + 1}`);
+        }
+        missingAtoms = (copyEns.missing_by_model && copyEns.missing_by_model[modelNum]) || [];
+        const modelMetals =
+          copyEns.metals_by_model && Object.prototype.hasOwnProperty.call(copyEns.metals_by_model, modelNum)
+            ? copyEns.metals_by_model[modelNum]
+            : baseCopy.metals;
+        const applied = applyModelCoordsToMolBlock(
+          baseCopy.mol_block,
+          flatCoords,
+          baseCopy.res_atoms,
+          baseCopy.ring_atoms,
+          modelMetals,
+          baseCopy.map2d
+        );
+        if (!applied) {
+          throw new Error(`Coordinate alignment error for Model ${modelNum}`);
+        }
+        activeMolBlock = applied.mol_block;
+        activeResAtoms = applied.res_atoms;
+        activeRingAtoms = applied.ring_atoms;
+        activeMetals = applied.metals;
+        activeMap2d = applied.map2d;
+      } catch (err) {
+        if (reqSeq !== state.displaySeq) return;
+        setViewerLoadStatus(`Failed to load Model ${modelNum}: ${err.message} (no substitution)`, true);
+        if (state.activeView && $("model-select")) $("model-select").value = String(state.activeView.modelIdx);
+        return;
+      }
+    }
+
+    setViewerLoadStatus("");
+    state.currentInstIdx = instIdx;
+
+    const av = {
+      pdb_id: inst.pdb_id,
+      copyIdx: safeCopyIdx,
+      nCopies,
+      isDefaultCopy: safeCopyIdx === defIdx,
+      auth_chains: baseCopy.auth_chains,
+      asym_ids: baseCopy.asym_ids,
+      modelIdx: safeModelIdx,
+      modelNum,
+      nModels,
+      mol_block: activeMolBlock,
+      res_atoms: activeResAtoms,
+      ring_atoms: activeRingAtoms,
+      metals: activeMetals,
+      map2d: activeMap2d,
+      has_receptor: baseCopy.has_receptor,
+      covalent_to_receptor: baseCopy.covalent_to_receptor,
+      mean_bfactor: baseCopy.mean_bfactor,
+      missingAtoms,
+    };
+    renderResolvedActiveView(av, inst, { keepAtomSelection });
+  }
+
+  function display3DInstance(idx) {
+    const det = state.currentDetail;
+    if (!det || !det.instances[idx]) return;
+    state.currentInstIdx = idx;
+    const inst = det.instances[idx];
+    const defCopyIdx = inst.default_copy_idx ?? 0;
+    state.currentCopyIdx = defCopyIdx;
+    state.currentModelIdx = 0;
+    populateCopySelector(inst, defCopyIdx);
+    populateModelSelector(inst, defCopyIdx, 0);
+    setViewerLoadStatus("");
+    resolveAndRenderSelection(idx, defCopyIdx, 0, { keepAtomSelection: false });
+  }
+
+  function selectCopy(copyIdx) {
+    const det = state.currentDetail;
+    const inst = det && det.instances[state.currentInstIdx];
+    if (!inst) return;
+    const nModels = inst.n_models || 1;
+    const nextModelIdx = Math.max(0, Math.min(nModels - 1, state.currentModelIdx));
+    populateModelSelector(inst, copyIdx, nextModelIdx);
+    resolveAndRenderSelection(state.currentInstIdx, copyIdx, nextModelIdx, { keepAtomSelection: false });
+  }
+
+  function selectModel(modelIdx) {
+    const det = state.currentDetail;
+    const inst = det && det.instances[state.currentInstIdx];
+    if (!inst) return;
+    const nModels = inst.n_models || 1;
+    const safeModelIdx = Math.max(0, Math.min(nModels - 1, modelIdx));
+    resolveAndRenderSelection(state.currentInstIdx, state.currentCopyIdx, safeModelIdx, { keepAtomSelection: true });
   }
 
   async function openDetailModal(gid) {
@@ -1719,13 +2341,18 @@
     det.instances.forEach((inst, idx) => {
       const has3d = Boolean(inst.mol_block);
       const instMetalEls = [...new Set((inst.metals || []).map((m) => m.el))];
+      const nCopies = inst.n_copies || 1;
+      const nModels = inst.n_models || 1;
+      const dispCh = (inst.displayed_chains || inst.auth_chains || []).join(",");
       if (has3d) {
         const opt = document.createElement("option");
         opt.value = String(idx);
         const rStr = inst.resolution != null ? `${inst.resolution}Å` : inst.method.split(" ")[0];
+        const copyPart = nCopies > 1 ? `${nCopies} copies, def Ch ${dispCh}` : `Ch ${dispCh}`;
+        const modPart = nModels > 1 ? `, ${nModels} models` : "";
         const metSuffix = instMetalEls.length ? ` [+${instMetalEls.join(",")}]` : "";
         const avgSuffix = inst.nmr_avg_of ? ` — ${inst.nmr_avg_type || "avg"} of ${inst.nmr_avg_of}, uncounted` : "";
-        opt.textContent = `${inst.pdb_id} (Ch ${inst.auth_chains.join(",")}, ${rStr}${metSuffix}${avgSuffix})`;
+        opt.textContent = `${inst.pdb_id} (${copyPart}${modPart}, ${rStr}${metSuffix}${avgSuffix})`;
         sel.appendChild(opt);
       }
 
@@ -1743,9 +2370,19 @@
       const metBadge = instMetalEls.length
         ? `<span class="badge-metal" style="margin-left:5px" title="${escapeHtml((inst.metals || []).map((m) => `Virtual ${m.el} (${m.comp}${m.seq}): ${m.coords.length} donors`).join("; "))}">+${escapeHtml(instMetalEls.join(","))}</span>`
         : "";
+      const chainPreview = inst.auth_chains.length > 8
+        ? `${inst.auth_chains.slice(0, 6).join(", ")}, … (+${inst.auth_chains.length - 6})`
+        : inst.auth_chains.join(", ");
+      const copyCell = nCopies > 1
+        ? `<span title="All AU chains: ${escapeHtml(inst.auth_chains.join(", "))}">${escapeHtml(chainPreview)} <b>(&times;${nCopies})</b> <span style="color:var(--text-muted);font-size:0.7rem">def: ${escapeHtml(dispCh)}</span></span>`
+        : escapeHtml(dispCh);
+      const modelCell = nModels > 1
+        ? `<span class="badge-models">${nModels} models</span>`
+        : `1`;
       tr.innerHTML = `
         <td><a href="https://www.rcsb.org/structure/${inst.pdb_id}" target="_blank" rel="noopener"><b>${inst.pdb_id}</b></a>${avgBadge}${metBadge}</td>
-        <td>${escapeHtml(inst.auth_chains.join(", "))}${inst.n_copies > 1 ? ` (&times;${inst.n_copies})` : ""}</td>
+        <td>${copyCell}</td>
+        <td>${modelCell}</td>
         <td>${escapeHtml(inst.method.replace("X-RAY DIFFRACTION", "X-RAY").replace("SOLUTION NMR", "NMR").replace("ELECTRON MICROSCOPY", "Cryo-EM"))}</td>
         <td>${inst.resolution != null ? inst.resolution.toFixed(2) : "—"}</td>
         <td>${escapeHtml(inst.release_date || "—")}</td>
@@ -1770,10 +2407,13 @@
   function closeDetailModal() {
     $("detail-modal").classList.add("hidden");
     document.body.style.overflow = "";
+    state.displaySeq += 1;
+    state.activeView = null;
     state.selectedAtomSerial = null;
     state.selectedMetalIdx = null;
     state.selectedOutlierKey = null;
     state.parsedMol = null;
+    setViewerLoadStatus("");
     const panel = $("bond-outliers-panel");
     if (panel) {
       panel.classList.add("hidden");
@@ -2197,6 +2837,18 @@
     $("conformer-select").addEventListener("change", (e) => {
       display3DInstance(Number(e.target.value));
     });
+    $("copy-select").addEventListener("change", (e) => {
+      selectCopy(Number(e.target.value));
+    });
+    $("model-select").addEventListener("change", (e) => {
+      selectModel(Number(e.target.value));
+    });
+    $("btn-model-prev").addEventListener("click", () => {
+      selectModel(state.currentModelIdx - 1);
+    });
+    $("btn-model-next").addEventListener("click", () => {
+      selectModel(state.currentModelIdx + 1);
+    });
 
     for (const btn of document.querySelectorAll(".style-btn")) {
       btn.addEventListener("click", () => {
@@ -2222,10 +2874,18 @@
     $("btn-dl-sdf").addEventListener("click", () => {
       const det = state.currentDetail;
       if (!det) return;
-      const inst = det.instances[state.currentInstIdx];
-      if (!inst || !inst.mol_block) return;
-      const sdf = `${inst.mol_block}\n>  <GROUP_ID>\n${det.id}\n\n>  <PDB_ID>\n${inst.pdb_id}\n\n>  <SMILES>\n${det.smiles}\n\n$$$$\n`;
-      downloadFile(`${det.id}_${inst.pdb_id}.sdf`, sdf, "chemical/x-mdl-sdfile");
+      const av = getActiveView();
+      if (!av || !av.mol_block) return;
+      const chList = (av.auth_chains || []).join(",");
+      const chSlug = (av.auth_chains || []).join("_").replace(/[^A-Za-z0-9_-]/g, "") || "copy";
+      const missingTag = av.missingAtoms && av.missingAtoms.length > 0
+        ? `\n>  <MISSING_ATOMS_NOTE>\nDeposited Model ${av.modelNum} omits ${av.missingAtoms.length} heavy atoms relative to Model 1: ${av.missingAtoms.join(",")}\n`
+        : "";
+      const sdf = `${av.mol_block}\n>  <GROUP_ID>\n${det.id}\n\n>  <PDB_ID>\n${av.pdb_id}\n\n>  <COPY_INDEX>\n${av.copyIdx + 1} of ${av.nCopies || 1}\n\n>  <CHAINS>\n${chList}\n\n>  <MODEL>\n${av.modelNum || "1"} of ${av.nModels || 1}\n\n>  <SMILES>\n${det.smiles}\n${missingTag}\n$$$$\n`;
+      const fname = (av.nCopies > 1 || av.nModels > 1)
+        ? `${det.id}_${av.pdb_id}_ch${chSlug}_model${av.modelNum || "1"}.sdf`
+        : `${det.id}_${av.pdb_id}.sdf`;
+      downloadFile(fname, sdf, "chemical/x-mdl-sdfile");
     });
 
     $("btn-dl-all-sdf").addEventListener("click", () => {
@@ -2235,7 +2895,7 @@
         .filter((x) => Boolean(x.mol_block))
         .map(
           (inst) =>
-            `${inst.mol_block}\n>  <GROUP_ID>\n${det.id}\n\n>  <PDB_ID>\n${inst.pdb_id}\n\n>  <CHAINS>\n${inst.auth_chains.join(",")}\n\n>  <SMILES>\n${det.smiles}\n\n$$$$\n`
+            `${inst.mol_block}\n>  <GROUP_ID>\n${det.id}\n\n>  <PDB_ID>\n${inst.pdb_id}\n\n>  <DISPLAYED_CHAINS>\n${(inst.displayed_chains || inst.auth_chains).join(",")}\n\n>  <ALL_AU_CHAINS>\n${inst.auth_chains.join(",")}\n\n>  <MODEL>\n1 of ${inst.n_models || 1}\n\n>  <SMILES>\n${det.smiles}\n\n$$$$\n`
         );
       if (blocks.length === 0) return;
       downloadFile(`${det.id}_all_3d.sdf`, blocks.join(""), "chemical/x-mdl-sdfile");

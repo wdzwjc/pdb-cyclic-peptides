@@ -761,6 +761,140 @@ input:focus, select:focus { outline: none; border-color: var(--blue); }
   flex-direction: column;
   gap: 4px;
 }
+.viewer-selector-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 7px 12px;
+  background: #0c1426;
+  border-bottom: 1px solid var(--border);
+}
+.selector-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+}
+.selector-label {
+  font-size: 0.69rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.viewer-selector-bar select {
+  width: auto;
+  max-width: 260px;
+  padding: 3px 7px;
+  font-size: 0.75rem;
+  background: #090e1a;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}
+.viewer-selector-bar select:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+.model-step-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.btn-step {
+  padding: 2px 7px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+.btn-step:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.viewer-load-status {
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: rgba(56, 189, 248, 0.14);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+}
+.viewer-load-status.error {
+  background: rgba(239, 68, 68, 0.16);
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.45);
+}
+.active-identity-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(56, 189, 248, 0.14);
+  color: #e0f2fe;
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  font-weight: 600;
+  font-size: 0.72rem;
+}
+.active-model-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(129, 140, 248, 0.16);
+  color: #c7d2fe;
+  border: 1px solid rgba(129, 140, 248, 0.35);
+  font-weight: 600;
+  font-size: 0.72rem;
+}
+.missing-atoms-warning {
+  margin-top: 4px;
+  padding: 6px 9px;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  border-radius: 6px;
+  color: #fde68a;
+  font-size: 0.72rem;
+  line-height: 1.4;
+}
+.sibling-disclosure-note {
+  margin-top: 4px;
+  padding: 5px 9px;
+  background: rgba(148, 163, 184, 0.08);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 6px;
+  color: #cbd5e1;
+  font-size: 0.71rem;
+  line-height: 1.45;
+}
+.sibling-jump-btn {
+  background: rgba(56, 189, 248, 0.14);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  border-radius: 4px;
+  padding: 0 5px;
+  font-size: 0.69rem;
+  font-family: 'JetBrains Mono', monospace;
+  cursor: pointer;
+  margin: 0 2px;
+}
+.sibling-jump-btn:hover {
+  background: #0284c7;
+  color: #fff;
+}
+.badge-models {
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(129, 140, 248, 0.16);
+  color: #c7d2fe;
+  border: 1px solid rgba(129, 140, 248, 0.35);
+  font-size: 0.68rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
 
 /* Clickable 2D SVG atoms & synchronized Atom Inspector */
 .panel-hint {

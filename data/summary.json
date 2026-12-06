@@ -40,8 +40,16 @@
   "proposed_removal_graphs": 0,
   "manually_removed_count": 91,
   "nmr_average_companion_pdbs": 0,
-  "data_version": "20261206-1616",
+  "data_version": "20261206-1845",
   "metal_coordinated_graphs": 118,
   "metal_coordinated_instances": 132,
-  "virtual_metal_ions_total": 174
+  "virtual_metal_ions_total": 174,
+  "total_asymmetric_unit_copies": 6745,
+  "multi_copy_instances": 1067,
+  "multi_copy_pdb_entries": 1027,
+  "max_copies_in_single_pdb": 60,
+  "multi_model_pdb_entries": 1023,
+  "multi_model_instances": 1025,
+  "total_copy_model_conformers": 25312,
+  "max_models_in_single_pdb": 100
 }
