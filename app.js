@@ -3,7 +3,7 @@
 (function () {
   "use strict";
 
-  const HA_LIMIT = 512;
+  const HA_LIMIT = 256;
 
   const state = {
     summary: null,
@@ -1072,8 +1072,8 @@
     let nReview = 0;
     let nRemoved = 0;
     const pdbSet = new Set();
-    const nBins = 32; // 16 heavy atoms per bin (0..512)
-    const binW = 16;
+    const nBins = 26; // 10 heavy atoms per bin (0..260)
+    const binW = 10;
     const bins = new Array(nBins).fill(0);
 
     for (const it of state.filtered) {
@@ -4686,17 +4686,19 @@
       const lsum = (ledger && ledger.summary) || {};
       const nIns = rec.excluded_historical_insulin_count || 9;
       const nLow = rec.excluded_low_priority_dkp_count || 33;
-      const nCur = Math.max(0, excls.length - nIns - nLow);
+      const nHa = rec.excluded_ha_cap_from_atlas_count || 0;
+      const nCur = Math.max(0, excls.length - nIns - nLow - nHa);
       strip.innerHTML = `
         <div><b>Read-Only Historical Reconciliation Ledger:</b> Checked all <b>${rec.starting_candidates || 222}</b> starting candidates against <b>${lsum.total_rejected_events_absent_from_head || rec.historical_rejected_events_checked || 151}</b> historical rejection events (<b>${lsum.unique_rejected_gids || 138}</b> unique GIDs, <b>${lsum.unique_rejected_pdbs || 92}</b> unique PDBs across full git history &amp; review exports), cleanly distinguished from <b>${lsum.total_merged_or_remapped_events || rec.historical_merged_events_distinguished || 65}</b> historical ID merges/remaps (merges are NOT rejections).</div>
-        <div><b>Reconciled Outcome:</b> <b>${excls.length}</b> excluded entities (<b>${nIns}</b> previously removed Insulins + <b>${nLow}</b> low-priority DKPs${nCur ? ` + <b>${nCur}</b> curator-rejected candidates` : ""}) &middot; <b>${rec.merged_into_atlas_count || 0}</b> merged into Confirmed Atlas (<b>${rec.merged_into_atlas_graphs || 0}</b> new graphs) &middot; <b>${rec.quarantined_ambiguous_count ?? 0}</b> quarantined &middot; <b>${rec.active_reviewable_count || 88}</b> remaining active candidates. Persistent regression check: <code>${escapeHtml(rec.regression_check || "filter_code/test_candidate_reconciliation.py")}</code> &middot; <a href="data/historical_exclusions.json" target="_blank" rel="noopener">Download full historical_exclusions.json &nearr;</a></div>
+        <div><b>Reconciled Outcome:</b> <b>${excls.length}</b> excluded entities (<b>${nIns}</b> Insulins + <b>${nLow}</b> low-priority DKPs${nCur ? ` + <b>${nCur}</b> curator-rejected` : ""}${nHa ? ` + <b>${nHa}</b> &gt;256 HA` : ""}) &middot; <b>${rec.merged_into_atlas_count || 0}</b> merged into Confirmed Atlas (<b>${rec.merged_into_atlas_graphs || 0}</b> new graphs &le;256 HA) &middot; <b>${rec.quarantined_ambiguous_count ?? 0}</b> quarantined &middot; <b>${rec.active_reviewable_count || 88}</b> remaining active candidates. Persistent regression check: <code>${escapeHtml(rec.regression_check || "filter_code/test_candidate_reconciliation.py")}</code> &middot; <a href="data/historical_exclusions.json" target="_blank" rel="noopener">Download full historical_exclusions.json &nearr;</a></div>
       `;
     }
     if ($("excl-results-count")) {
       const nIns = rec.excluded_historical_insulin_count || 9;
       const nLow = rec.excluded_low_priority_dkp_count || 33;
-      const nCur = Math.max(0, excls.length - nIns - nLow);
-      $("excl-results-count").textContent = `${excls.length} excluded entities (${nIns} historically removed Insulins + ${nLow} low-priority DKPs${nCur ? ` + ${nCur} curator-rejected candidates` : ""}; read-only 2D/3D inspection preserved).`;
+      const nHa = rec.excluded_ha_cap_from_atlas_count || 0;
+      const nCur = Math.max(0, excls.length - nIns - nLow - nHa);
+      $("excl-results-count").textContent = `${excls.length} excluded entities (${nIns} Insulins + ${nLow} low-priority DKPs${nCur ? ` + ${nCur} curator-rejected` : ""}${nHa ? ` + ${nHa} >256 HA` : ""}; read-only 2D/3D inspection preserved).`;
     }
 
     const isGrid = state.exclViewMode === "grid";

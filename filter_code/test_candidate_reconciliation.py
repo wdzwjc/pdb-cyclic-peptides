@@ -108,11 +108,14 @@ def main() -> int:
     rem_ik14s = {r["inchikey_14"] for r in rej_list if r.get("inchikey_14")}
     ins_ref_k4 = [kmers(r.get("sequence", ""), 4) for r in rej_list if r.get("gid") in INSULIN_REF_GIDS]
 
-    # 3. Confirmed atlas strict separation & merged high-priority verification
-    if len(atlas) != 3086:
-        errors.append(f"Confirmed atlas count unexpected: {len(atlas)} != 3086")
-    if summ.get("unique_2d_graphs") != 3086:
+    # 3. Confirmed atlas strict separation, <=256 HA cap, & merged high-priority verification
+    if len(atlas) != 3070:
+        errors.append(f"Confirmed atlas count unexpected: {len(atlas)} != 3070")
+    if summ.get("unique_2d_graphs") != 3070:
         errors.append(f"summary.json unique_2d_graphs unexpected: {summ.get('unique_2d_graphs')}")
+    over_256 = [g["id"] for g in atlas if g["ha"] > 256]
+    if over_256:
+        errors.append(f"Confirmed atlas contains >256 HA graphs: {over_256}")
     atlas_pdbs = {p.upper() for g in atlas for p in (g.get("all_pdbs") or g.get("pdbs") or [])}
     leaked = (s_act | s_qua | s_exc) & atlas_pdbs
     if leaked:
@@ -121,14 +124,14 @@ def main() -> int:
     if missing_merged:
         errors.append(f"Merged high-priority PDBs missing from confirmed atlas: {sorted(missing_merged)}")
 
-    # Verify 7K2I (ring=21), 6XF3+6XF4 deduplicated, 6CG4+6CG5 deduplicated
+    # Verify 7K2I (ring=21), 6XF3+6XF4 deduplicated, and retired >256 HA 6CG4/6CG5 in exclusions
     atlas_by_id = {g["id"]: g for g in atlas}
     if atlas_by_id.get("CP03134", {}).get("mr") != 21 or "7K2I" not in atlas_by_id.get("CP03134", {}).get("all_pdbs", []):
         errors.append("7K2I (CP03134) missing or not closed to 21-atom ring in confirmed atlas")
     if set(atlas_by_id.get("CP03158", {}).get("all_pdbs", [])) != {"6XF3", "6XF4"}:
         errors.append("6XF3 + 6XF4 not deduplicated into single confirmed atlas graph CP03158")
-    if set(atlas_by_id.get("CP03133", {}).get("all_pdbs", [])) != {"6CG4", "6CG5"}:
-        errors.append("6CG4 + 6CG5 not deduplicated into single confirmed atlas graph CP03133")
+    if "CP03133" in atlas_by_id or not ({"6CG4", "6CG5"} <= s_exc):
+        errors.append(">256 HA 6CG4/6CG5 (retired CP03133) must be in excluded_historical_matches, not confirmed atlas")
 
     # 4. Verify ZERO historically removed entities, ZERO low/high-priority candidates, ZERO curator-rejected candidates (incl. 6RK9), & ZERO cofactor/buffer mis-targets
     curator_rejected_all = {

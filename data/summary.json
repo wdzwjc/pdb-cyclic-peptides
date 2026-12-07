@@ -4,9 +4,9 @@
   "scan_errors": 0,
   "raw_cp_chains": 6787,
   "unique_cp_pdb_pairs": 3906,
-  "unique_pdb_entries": 3655,
-  "unique_2d_graphs": 3086,
-  "high_confidence_graphs": 2740,
+  "unique_pdb_entries": 3638,
+  "unique_2d_graphs": 3070,
+  "high_confidence_graphs": 2724,
   "low_confidence_graphs": 346,
   "review_graphs": 0,
   "vilya_riptides_like_graphs": 1945,
@@ -32,7 +32,7 @@
     "thioether": 395,
     "depsipeptide_ester": 334
   },
-  "max_heavy_atoms": 508,
+  "max_heavy_atoms": 256,
   "svg_chunk_size": 100,
   "detail_chunk_size": 50,
   "num_svg_chunks": 31,
@@ -40,7 +40,7 @@
   "proposed_removal_graphs": 0,
   "manually_removed_count": 91,
   "nmr_average_companion_pdbs": 0,
-  "data_version": "20261207-1445-merge-high-cands",
+  "data_version": "20261207-1525-ha-cap-256",
   "metal_coordinated_graphs": 118,
   "metal_coordinated_instances": 132,
   "virtual_metal_ions_total": 174,
@@ -178,6 +178,24 @@
     "uncertain_for_review": 17,
     "regression_check": "filter_code/test_nmr_average_audit.py"
   },
-  "promoted_high_candidates_pdbs": 75,
-  "promoted_high_candidates_graphs": 64
+  "promoted_high_candidates_pdbs": 58,
+  "promoted_high_candidates_graphs": 48,
+  "retired_gids_ha_cap": [
+    "CP03133",
+    "CP03135",
+    "CP03136",
+    "CP03137",
+    "CP03138",
+    "CP03139",
+    "CP03140",
+    "CP03141",
+    "CP03142",
+    "CP03143",
+    "CP03144",
+    "CP03145",
+    "CP03146",
+    "CP03147",
+    "CP03148",
+    "CP03196"
+  ]
 }
