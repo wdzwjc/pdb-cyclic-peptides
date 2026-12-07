@@ -412,6 +412,34 @@ def main() -> None:
                     tag = v.get("nmr_ave_label") or v.get("label") or "bad for training"
                     group_bad_conformers.setdefault(gid, []).append(f"{pid} Ch {ch_s} Model {m_s} [{tag}; bad for training]")
 
+            # Harmonize legacy group-level audit_note strings for reclassified unverified companions & confirmed NMR ave
+            an = det.get("audit_note") or ""
+            if "Companion NMR average" in an:
+                if gid == "CP00097":
+                    det["audit_note"] = (
+                        "High Confidence (polypeptide_macrocycle): 2 independent NMR ensembles (1NIM, 1PAJ). "
+                        "1NIL is a confirmed NMR ave of 1NIM (bad for training; uncounted). "
+                        "1PAK is a linked NMR companion of 1PAJ separated for review (unverified; not flagged bad for training; uncounted)."
+                    )
+                    changed = True
+                elif gid in ("CP00242", "CP00246", "CP00272"):
+                    unc_inst = next((x for x in det.get("instances", []) if x["pdb_id"] in UNCERTAIN_LEGACY_COMPANIONS), None)
+                    if unc_inst:
+                        up = unc_inst["pdb_id"]
+                        pp = UNCERTAIN_LEGACY_COMPANIONS[up]["parent_pdb"]
+                        det["audit_note"] = (
+                            f"High Confidence (polypeptide_macrocycle): complete single-component cyclic peptide / macrocycle. "
+                            f"Linked NMR companion entry {up} (companion of {pp}, uncounted) is separated for review (unverified; not flagged bad for training)."
+                        )
+                        changed = True
+                else:
+                    # Confirmed legacy paired average: update wording "(avg of X)" -> "(NMR ave of X; bad for training)"
+                    import re as _re
+                    new_an = _re.sub(r"\(avg of ([A-Z0-9]{4})\)", r"(NMR ave of \1; bad for training)", an)
+                    if new_an != an:
+                        det["audit_note"] = new_an
+                        changed = True
+
         if changed:
             with open(detail_path, "w") as f:
                 json.dump(chunk, f, separators=(",", ":"))

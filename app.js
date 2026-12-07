@@ -3466,7 +3466,7 @@
     sel.innerHTML = "";
     const tbody = $("modal-pdb-tbody");
     tbody.innerHTML = "";
-    const idxEntry = state.indexById[det.id] || {};
+    const idxEntry = item || state.itemById.get(det.id) || {};
     const uncountedSet = new Set(idxEntry.avg_pdbs || []);
     const nUncountedInst = det.instances.filter((x) => uncountedSet.has(x.pdb_id)).length;
     const nIndepInst = det.instances.length - nUncountedInst;
