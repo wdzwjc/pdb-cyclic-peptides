@@ -3726,7 +3726,7 @@
     }
 
     const isQuar = cd.reconciliation_status === "quarantined_ambiguous";
-    const isExcl = cd.reconciliation_status === "excluded_previously_removed" || listKind === "excluded";
+    const isExcl = cd.reconciliation_status === "excluded_previously_removed" || cd.reconciliation_status === "excluded_curator_decision" || listKind === "excluded";
     const defIdx = cd.default_copy_idx ?? 0;
     const defCp = cd.copies[defIdx] || cd.copies[0];
     const catMeta = (state.corpusAudit && state.corpusAudit.candidate_category_meta) || {};
@@ -4671,10 +4671,17 @@
     }
     if (strip) {
       const lsum = (ledger && ledger.summary) || {};
+      const nIns = rec.excluded_historical_insulin_count || 9;
+      const nLow = rec.excluded_low_priority_dkp_count || Math.max(0, excls.length - nIns);
       strip.innerHTML = `
         <div><b>Read-Only Historical Reconciliation Ledger:</b> Checked all <b>${rec.starting_candidates || 222}</b> starting candidates against <b>${lsum.total_rejected_events_absent_from_head || rec.historical_rejected_events_checked || 151}</b> historical rejection events (<b>${lsum.unique_rejected_gids || 138}</b> unique GIDs, <b>${lsum.unique_rejected_pdbs || 92}</b> unique PDBs across full git history &amp; review exports), cleanly distinguished from <b>${lsum.total_merged_or_remapped_events || rec.historical_merged_events_distinguished || 65}</b> historical ID merges/remaps (merges are NOT rejections).</div>
-        <div><b>Reconciled Outcome:</b> <b>${rec.excluded_previously_removed_count || excls.length}</b> previously removed molecular entities excluded from active candidate review below &middot; <b>${rec.quarantined_ambiguous_count || 8}</b> ambiguous/non-candidate items quarantined separately &middot; <b>${rec.active_reviewable_count || 205}</b> clean active reviewable candidates. Persistent regression check: <code>${escapeHtml(rec.regression_check || "filter_code/test_candidate_reconciliation.py")}</code> &middot; <a href="data/historical_exclusions.json" target="_blank" rel="noopener">Download full historical_exclusions.json &nearr;</a></div>
+        <div><b>Reconciled Outcome:</b> <b>${excls.length}</b> excluded entities (<b>${nIns}</b> previously removed Insulins + <b>${nLow}</b> curator-removed low-priority 6&ndash;8 atom DKP dipeptides) &middot; <b>${rec.quarantined_ambiguous_count || 8}</b> ambiguous/non-candidate items quarantined separately &middot; <b>${rec.active_reviewable_count || 172}</b> clean active reviewable candidates. Persistent regression check: <code>${escapeHtml(rec.regression_check || "filter_code/test_candidate_reconciliation.py")}</code> &middot; <a href="data/historical_exclusions.json" target="_blank" rel="noopener">Download full historical_exclusions.json &nearr;</a></div>
       `;
+    }
+    if ($("excl-results-count")) {
+      const nIns = rec.excluded_historical_insulin_count || 9;
+      const nLow = rec.excluded_low_priority_dkp_count || Math.max(0, excls.length - nIns);
+      $("excl-results-count").textContent = `${excls.length} excluded entities (${nIns} historically removed Insulins + ${nLow} curator-removed low-priority 6–8 atom DKP dipeptides; read-only 2D/3D inspection preserved).`;
     }
 
     const isGrid = state.exclViewMode === "grid";

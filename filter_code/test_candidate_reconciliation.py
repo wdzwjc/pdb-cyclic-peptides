@@ -116,9 +116,11 @@ def main() -> int:
     if leaked:
         errors.append(f"Candidate PDBs leaked into confirmed atlas: {sorted(leaked)}")
 
-    # 4. Verify ZERO historically removed entities & ZERO cofactor/buffer mis-targets in active candidates
+    # 4. Verify ZERO historically removed entities, ZERO low-priority DKP candidates, & ZERO cofactor/buffer mis-targets in active candidates
     for c in active:
         pid = c["pdb_id"]
+        if c.get("priority") == "low" or c.get("category") == "small_ring_dkp_6_to_8":
+            errors.append(f"Active candidate {pid} is curator-removed low-priority DKP ({c.get('category')})")
         if pid in rem_pdbs:
             errors.append(f"Active candidate {pid} matches historically rejected PDB")
         df = SITE_DIR / c.get("detail_file", "")
