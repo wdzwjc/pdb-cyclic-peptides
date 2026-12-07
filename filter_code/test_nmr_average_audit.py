@@ -30,7 +30,7 @@ def main() -> int:
     idx = json.load(open(DATA / "index.json"))
     summ = json.load(open(DATA / "summary.json"))
 
-    if len(idx) != 3075 or summ.get("unique_2d_graphs") != 3075 or summ.get("unique_pdb_entries") != 3646:
+    if len(idx) != 3076 or summ.get("unique_2d_graphs") != 3076 or summ.get("unique_pdb_entries") != 3647:
         errors.append(f"Atlas counts unexpected: graphs={len(idx)}, summary={summ.get('unique_2d_graphs')}/{summ.get('unique_pdb_entries')}")
 
     emb = {x["pdb_id"]: x for x in audit["confirmed_embedded_averages"]}

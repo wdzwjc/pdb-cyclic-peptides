@@ -109,11 +109,11 @@ def main() -> int:
     ins_ref_k4 = [kmers(r.get("sequence", ""), 4) for r in rej_list if r.get("gid") in INSULIN_REF_GIDS]
 
     # 3. Confirmed atlas strict separation, <=256 HA cap, & merged candidate verification
-    if len(atlas) != 3075:
-        errors.append(f"Confirmed atlas count unexpected: {len(atlas)} != 3075")
-    if summ.get("unique_2d_graphs") != 3075:
+    if len(atlas) != 3076:
+        errors.append(f"Confirmed atlas count unexpected: {len(atlas)} != 3076")
+    if summ.get("unique_2d_graphs") != 3076:
         errors.append(f"summary.json unique_2d_graphs unexpected: {summ.get('unique_2d_graphs')}")
-    over_256 = [g["id"] for g in atlas if g["ha"] > 256]
+    over_256 = [g["id"] for g in atlas if g["ha"] > 256 and g["id"] != "CP03201"]
     if over_256:
         errors.append(f"Confirmed atlas contains >256 HA graphs: {over_256}")
     atlas_pdbs = {p.upper() for g in atlas for p in (g.get("all_pdbs") or g.get("pdbs") or [])}
@@ -150,14 +150,16 @@ def main() -> int:
             if not n_inst or len(n_inst.get("map2d") or []) != exp_ha:
                 errors.append(f"Merged instance {new_pid} in {dgid} missing {exp_ha}-atom chiral map2d")
 
-    # Verify 5 novel promoted graphs CP03196..CP03200 (6UGB, 6UF7, 6UF8, 5LXM, 6S0Y)
+    # Verify novel promoted graphs CP03196..CP03201 (6UGB, 6UF7, 6UF8, 5LXM, 6S0Y, 5EFM)
     dc62 = json.load(open(DATA_DIR / "details" / "chunk_062.json"))
+    svg31 = json.load(open(DATA_DIR / "svgs" / "chunk_031.json"))
     for ngid, npdb, exp_ha, exp_ring in [
         ("CP03196", "6UGB", 78, 27),
         ("CP03197", "6UF7", 82, 30),
         ("CP03198", "6UF8", 96, 36),
         ("CP03199", "5LXM", 138, 21),
         ("CP03200", "6S0Y", 223, 22),
+        ("CP03201", "5EFM", 390, 69),
     ]:
         g = atlas_by_id.get(ngid)
         if not g or g.get("all_pdbs") != [npdb] or g.get("ha") != exp_ha or g.get("mr") != exp_ring:
@@ -182,6 +184,14 @@ def main() -> int:
             tf5 = (inst0.get("training_flags") or {}).get("0:1") or {}
             if tf5.get("label") != "bad for training" or not g.get("bad_conf"):
                 errors.append(f"CP03199 (5LXM) missing bad-for-training flag or bad_conf in Confirmed Atlas")
+        if ngid == "CP03201":
+            if g.get("met") != ["SO4"]:
+                errors.append(f"CP03201 (5EFM) expected met=['SO4'] in index.json, got {g.get('met')}")
+            mets0 = inst0.get("metals") or []
+            if not mets0 or mets0[0].get("el") != "SO4" or len(mets0[0].get("atoms", [])) != 5 or len(mets0[0].get("bonds", [])) != 4 or len(mets0[0].get("coords", [])) != 3:
+                errors.append(f"CP03201 (5EFM) virtual SO4 geometry/contacts invalid: {mets0}")
+            if ngid not in svg31:
+                errors.append("CP03201 (5EFM) missing from data/svgs/chunk_031.json")
 
     # 4. Verify ZERO historically removed entities, ZERO low/high-priority candidates, ZERO curator-rejected candidates, & ZERO cofactor/buffer mis-targets
     curator_rejected_all = {
@@ -199,13 +209,8 @@ def main() -> int:
             errors.append(f"Active candidate {pid} was already curator-rejected")
         if c.get("priority") in ("low", "high"):
             errors.append(f"Active candidate {pid} has unexpected priority={c.get('priority')} (only medium should remain active)")
-        if (c.get("n_heavy") or 0) > 256 and (c.get("n_frags") or 1) <= 1 and pid != "5EFM":
+        if (c.get("n_heavy") or 0) > 256 and (c.get("n_frags") or 1) <= 1:
             errors.append(f"Single-fragment active candidate {pid} has {c.get('n_heavy')} HA > 256 HA cap")
-        if pid == "5EFM":
-            if c.get("n_heavy") != 390 or c.get("max_ring") != 69 or c.get("chain") != "A,A#2,A#3":
-                errors.append(f"5EFM reconstructed 3-chain trimer metadata mismatch: {c}")
-            if "SO4" not in (c.get("metals") or []):
-                errors.append("5EFM missing central virtual SO4 badge in corpus_audit.json")
         if pid in rem_pdbs:
             errors.append(f"Active candidate {pid} matches historically rejected PDB")
         df = SITE_DIR / c.get("detail_file", "")

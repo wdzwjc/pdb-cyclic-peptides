@@ -3,7 +3,7 @@
 (function () {
   "use strict";
 
-  const HA_LIMIT = 256;
+  const HA_LIMIT = 400;
 
   const state = {
     summary: null,
