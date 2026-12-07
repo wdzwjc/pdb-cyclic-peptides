@@ -156,8 +156,11 @@ def main() -> int:
             if not det.get("svg") or "<svg" not in det["svg"]:
                 errors.append(f"{grp_name} candidate {pid}: missing/invalid SVG")
             def_cp = det["copies"][det["default_copy_idx"]]
-            if len(det.get("a2d", [])) != def_cp["n_heavy"]:
-                errors.append(f"{grp_name} candidate {pid}: a2d len {len(det.get('a2d',[]))} != n_heavy {def_cp['n_heavy']}")
+            a2d = det.get("a2d", [])
+            if len(a2d) != 2 * def_cp["n_heavy"] or (a2d and not isinstance(a2d[0], (int, float))):
+                errors.append(f"{grp_name} candidate {pid}: flat a2d len {len(a2d)} != 2*n_heavy {2 * def_cp['n_heavy']}")
+            n_models = det.get("n_models", 1)
+            model_nums = det.get("model_nums", ["1"])
             for ci, cp in enumerate(det.get("copies", [])):
                 ok3d, msg3d = check_mol_block_has_real_3d(cp.get("mol_block", ""), cp["n_heavy"])
                 if not ok3d:
@@ -165,8 +168,18 @@ def main() -> int:
                 n_ra_atoms = sum(len(r[3]) for r in cp.get("res_atoms", []))
                 if n_ra_atoms != cp["n_heavy"]:
                     errors.append(f"{grp_name} candidate {pid} copy {ci}: res_atoms atom count {n_ra_atoms} != {cp['n_heavy']}")
-                if "svg" in cp and len(cp.get("a2d", [])) != cp["n_heavy"]:
-                    errors.append(f"{grp_name} candidate {pid} copy {ci}: copy-specific a2d mismatch")
+                if "svg" in cp:
+                    ca2d = cp.get("a2d", [])
+                    if len(ca2d) != 2 * cp["n_heavy"] or (ca2d and not isinstance(ca2d[0], (int, float))):
+                        errors.append(f"{grp_name} candidate {pid} copy {ci}: copy-specific flat a2d mismatch")
+                if n_models > 1:
+                    ens = cp.get("ensemble") or {}
+                    coords_map = ens.get("coords") or {}
+                    for mn in model_nums[1:]:
+                        arr = coords_map.get(str(mn))
+                        if not isinstance(arr, list) or len(arr) != 3 * cp["n_heavy"]:
+                            errors.append(f"{grp_name} candidate {pid} copy {ci}: missing/bad coords for Model {mn}")
+                            break
             checked_2d3d += 1
 
     # 6. Verify every excluded match carries full provenance & rationale

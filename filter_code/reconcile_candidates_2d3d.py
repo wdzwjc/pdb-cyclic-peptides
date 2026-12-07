@@ -252,11 +252,12 @@ def generate_2d_svg_and_a2d(
 
     drawer.FinishDrawing()
     svg = drawer.GetDrawingText()
-    # Extract exact per-atom 2D pixel coordinates BEFORE closing drawer
-    a2d: list[list[float]] = []
+    # Extract exact per-atom 2D pixel coordinates BEFORE closing drawer (flat [x0, y0, x1, y1, ...])
+    a2d: list[float] = []
     for i in range(nat):
         pt = drawer.GetDrawCoords(i)
-        a2d.append([round(float(pt.x), 1), round(float(pt.y), 1)])
+        a2d.append(round(float(pt.x), 1))
+        a2d.append(round(float(pt.y), 1))
 
     # Compact SVG whitespace & strip XML header
     svg = re.sub(r"<\?xml[^>]*\?>\s*", "", svg)
@@ -544,7 +545,7 @@ def main() -> None:
             c0.get("symm_anchor_atoms", []),
             c0.get("receptor_anchor_atoms", []),
         )
-        assert len(def_a2d) == c0["n_heavy"], f"{pid}: a2d len {len(def_a2d)} != n_heavy {c0['n_heavy']}"
+        assert len(def_a2d) == 2 * c0["n_heavy"], f"{pid}: a2d len {len(def_a2d)} != 2*n_heavy {2 * c0['n_heavy']}"
 
         copies_payload: list[dict[str, Any]] = []
         for ci, cp in enumerate(e["copies"]):
@@ -569,13 +570,13 @@ def main() -> None:
                     cp.get("symm_anchor_atoms", []),
                     cp.get("receptor_anchor_atoms", []),
                 )
-                assert len(cp_a2d) == cp["n_heavy"], f"{pid} copy {ci}: a2d mismatch"
+                assert len(cp_a2d) == 2 * cp["n_heavy"], f"{pid} copy {ci}: a2d mismatch"
 
             ens = cp.get("ensemble")
             ens_out = None
             if ens and e["n_models"] > 1:
                 ens_out = {
-                    "model_coords": ens.get("model_coords", {}),
+                    "coords": ens.get("coords") or ens.get("model_coords") or {},
                     "missing_by_model": ens.get("missing_by_model", {}),
                     "metals_by_model": ens.get("metals_by_model", {}),
                 }

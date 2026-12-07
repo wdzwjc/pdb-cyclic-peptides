@@ -3155,7 +3155,8 @@
         let modelMetals = baseCopy.metals;
         if (det._isCandidate && candCopyRaw) {
           const cEns = candCopyRaw.ensemble;
-          flatCoords = cEns && cEns.model_coords && cEns.model_coords[modelNum];
+          const cmap = cEns && (cEns.coords || cEns.model_coords);
+          flatCoords = cmap && cmap[modelNum];
           if (!cEns || !Array.isArray(flatCoords)) {
             throw new Error(`Model ${modelNum} coordinates unavailable for candidate ${inst.pdb_id} Copy ${safeCopyIdx + 1}`);
           }
@@ -3311,6 +3312,14 @@
     document.body.style.overflow = "hidden";
     $("modal-title").textContent = gid;
     $("modal-name").textContent = "Loading 2D & 3D data...";
+    $("modal-svg").innerHTML = `<span class="svg-placeholder">Loading 2D graph…</span>`;
+    $("modal-diag-pills").innerHTML = "";
+    $("modal-audit-note").textContent = "";
+    $("viewer-caption").innerHTML = "";
+    if (state.viewer) {
+      state.viewer.clear();
+      state.viewer.render();
+    }
 
     const [svgChunk, detailChunk] = await Promise.all([
       loadSvgChunk(item.sc),
@@ -3552,11 +3561,24 @@
     if (state.candidateDetailCache.has(pdbId)) {
       return state.candidateDetailCache.get(pdbId);
     }
-    const res = await fetch(`data/candidates/${encodeURIComponent(pdbId)}.json?v=${state.dataVersion}`, { cache: "no-store" });
-    if (!res.ok) throw new Error(`Candidate 2D/3D data unavailable for ${pdbId}`);
-    const data = await res.json();
-    state.candidateDetailCache.set(pdbId, data);
-    return data;
+    const url = `data/candidates/${encodeURIComponent(pdbId)}.json?v=${state.dataVersion}`;
+    let lastErr = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const res = await fetch(url, { cache: "no-store" });
+        if (res.ok) {
+          const data = await res.json();
+          state.candidateDetailCache.set(pdbId, data);
+          return data;
+        }
+        lastErr = new Error(`HTTP ${res.status} loading candidate ${pdbId}`);
+        if (res.status < 500) break;
+      } catch (err) {
+        lastErr = err;
+      }
+      await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
+    }
+    throw lastErr || new Error(`Candidate 2D/3D data unavailable for ${pdbId}`);
   }
 
   async function loadHistoricalExclusions() {
@@ -3602,6 +3624,18 @@
     if ($("btn-dl-all-sdf")) $("btn-dl-all-sdf").classList.add("hidden");
     $("modal-title").textContent = `CANDIDATE ${pdbId}`;
     $("modal-name").textContent = "Loading candidate 2D & 3D deposited coordinates...";
+    $("modal-svg").innerHTML = `<span class="svg-placeholder">Loading candidate 2D graph…</span>`;
+    $("modal-diag-pills").innerHTML = "";
+    $("modal-audit-note").textContent = "";
+    $("viewer-caption").innerHTML = "";
+    if ($("modal-cand-disclosures")) {
+      $("modal-cand-disclosures").classList.add("hidden");
+      $("modal-cand-disclosures").innerHTML = "";
+    }
+    if (state.viewer) {
+      state.viewer.clear();
+      state.viewer.render();
+    }
 
     let cd = null;
     try {
@@ -3629,16 +3663,25 @@
 
     // Build synthetic detail object compatible with the shared 2D/3D viewer engine
     const allAuthChains = [...new Set(cd.copies.flatMap((c) => c.auth_chains || []))];
-    const copyMeta = cd.copies.map((c, ci) => ({
-      copy_idx: ci,
-      auth_chains: c.auth_chains || [],
-      asym_ids: c.asym_ids || [],
-      has_receptor: Boolean(c.has_receptor),
-      binding_partners: c.binding_partners || [],
-      partner_chains: c.partner_chains || {},
-      n_metals: (c.metals || []).length,
-      mean_bfactor: c.mean_bfactor,
+    const copiesMeta = cd.copies.map((c, ci) => ({
+      ch: c.auth_chains || [],
+      asym: c.asym_ids || [],
+      def: ci === defIdx ? 1 : 0,
+      bp: c.binding_partners || [],
+      met: [...new Set((c.metals || []).map((m) => m.el))],
+      mbl: c.max_bond_len,
+      no: c.n_outliers || 0,
+      ov: c.n_overlaps || 0,
     }));
+    const missingModelSummary = {};
+    cd.copies.forEach((c, ci) => {
+      const mbm = (c.ensemble && c.ensemble.missing_by_model) || {};
+      for (const [mn, mlist] of Object.entries(mbm)) {
+        if (Array.isArray(mlist) && mlist.length > 0) {
+          missingModelSummary[`${ci}:${mn}`] = mlist.length;
+        }
+      }
+    });
     const synthInst = {
       pdb_id: cd.pdb_id,
       method: (cd.method || []).join(", ") || "—",
@@ -3649,7 +3692,8 @@
       asym_ids: defCp.asym_ids || [],
       n_copies: cd.n_copies || cd.copies.length,
       default_copy_idx: defIdx,
-      copy_meta: copyMeta,
+      copies_meta: copiesMeta,
+      missing_model_summary: missingModelSummary,
       n_models: cd.n_models || 1,
       model_nums: cd.model_nums || ["1"],
       mol_block: defCp.mol_block,
