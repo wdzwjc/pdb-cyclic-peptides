@@ -40,7 +40,7 @@
   "proposed_removal_graphs": 0,
   "manually_removed_count": 91,
   "nmr_average_companion_pdbs": 0,
-  "data_version": "20261207-1645-fix-cp00853-6beq-2tl",
+  "data_version": "20261207-1704-fix-cp02409-cp02735",
   "metal_coordinated_graphs": 118,
   "metal_coordinated_instances": 132,
   "virtual_metal_ions_total": 174,
@@ -148,8 +148,8 @@
     "deposited_copies_audited": 6745,
     "conformers_audited": 25312,
     "skipped_or_failed": 0,
-    "newly_suspected_graphs": 176,
-    "newly_suspected_findings": 604,
+    "newly_suspected_graphs": 174,
+    "newly_suspected_findings": 599,
     "existing_annotation_findings": 608
   },
   "corpus_term_audit": {
