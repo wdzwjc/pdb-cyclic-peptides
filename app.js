@@ -86,6 +86,15 @@
     candPrio: "all",
     candTerm: "all",
     candVerdict: "all",
+    candViewMode: "grid",     // grid | table
+    candSort: "priority",
+    candPage: 1,
+    candPerPage: 48,
+    candRenderSeq: 0,
+    quarViewMode: "grid",     // grid | table
+    quarRenderSeq: 0,
+    candSvgCache: new Map(),  // chunkId -> { pdb_id: svgStr }
+    candSvgInFlight: new Map(),
     termSearch: "",
     termCatFilter: "all",
     candReviews: {},          // pdb_id -> { verdict: 'approve'|'defer'|'reject', note: string, updated: string }
@@ -343,6 +352,27 @@
         return {};
       });
     state.svgInFlight.set(chunkId, p);
+    return p;
+  }
+
+  async function loadCandSvgChunk(chunkId) {
+    if (chunkId == null) return {};
+    if (state.candSvgCache.has(chunkId)) return state.candSvgCache.get(chunkId);
+    if (state.candSvgInFlight.has(chunkId)) return state.candSvgInFlight.get(chunkId);
+    const qv = state.dataVersion ? `?v=${state.dataVersion}` : "";
+    const fname = `data/candidates/svg_chunk_${String(chunkId).padStart(3, "0")}.json${qv}`;
+    const p = fetch(fname)
+      .then((r) => (r.ok ? r.json() : {}))
+      .then((data) => {
+        state.candSvgCache.set(chunkId, data);
+        state.candSvgInFlight.delete(chunkId);
+        return data;
+      })
+      .catch(() => {
+        state.candSvgInFlight.delete(chunkId);
+        return {};
+      });
+    state.candSvgInFlight.set(chunkId, p);
     return p;
   }
 
@@ -4107,9 +4137,122 @@
     }
   }
 
-  function renderCandidatesWorkspace() {
+  function buildCandidateCardHtml(c, catMeta, kind) {
+    const cm = catMeta[c.category] || { label: c.category, desc: "" };
+    const rev = getCandReview(c.pdb_id);
+    const verdictClass = rev.verdict ? `card-verdict-${rev.verdict}` : "";
+    const verdictBadge =
+      rev.verdict === "approve"
+        ? `<span class="badge badge-high">✓ APPROVE</span>`
+        : rev.verdict === "reject"
+        ? `<span class="badge badge-removed">✕ REJECT</span>`
+        : rev.verdict === "defer"
+        ? `<span class="badge badge-low">? DEFER</span>`
+        : "";
+    const prioBadge = kind === "quarantined"
+      ? `<span class="badge badge-quarantined">${escapeHtml(c.quarantine_code || "quarantined")}</span>`
+      : `<span class="af-sev ${c.priority === "high" ? "high" : c.priority === "medium" ? "medium" : "low"}">${escapeHtml(c.priority)}</span>`;
+
+    const diagPills = [];
+    if ((c.n_frags || 1) > 1) diagPills.push(`<span class="badge-cand-disc">${c.n_frags} frags (open)</span>`);
+    if (c.has_missing_disclosure) diagPills.push(`<span class="badge-cand-disc">Missing res/atoms</span>`);
+    if (c.has_symm_links) diagPills.push(`<span class="badge-cand-disc">Symm link</span>`);
+    if (c.has_receptor_links) diagPills.push(`<span class="badge-cand-disc">Cov-receptor</span>`);
+    if (c.has_nb_close_contacts) diagPills.push(`<span class="badge-cand-disc">Unbonded close contact</span>`);
+    if (c.target_fixed) {
+      diagPills.push(`<span class="badge-dkp-fixed" title="${escapeHtml(c.target_fixed.note)}">Target fixed: ${escapeHtml(c.target_fixed.from_ccd)} &rarr; ${escapeHtml(c.target_fixed.to_ccd)}</span>`);
+    }
+    if (Array.isArray(c.atlas_related) && c.atlas_related.length > 0) {
+      const ar = c.atlas_related[0];
+      diagPills.push(`<button class="badge-atlas-rel" data-jump-atlas="${escapeHtml(ar.gid)}" type="button" title="Related confirmed atlas entry (not a rejection): ${escapeHtml(ar.name || ar.gid)}">${ar.match_type === "exact_sequence_in_confirmed_atlas" ? "Exact seq in" : "Related to"} ${escapeHtml(ar.gid)} &rarr;</button>`);
+    }
+
+    const cachedChunk = c.sc != null ? state.candSvgCache.get(c.sc) : null;
+    const svgHtml = cachedChunk && cachedChunk[c.pdb_id]
+      ? cachedChunk[c.pdb_id]
+      : `<span class="svg-placeholder">Rendering 2D graph...</span>`;
+
+    const termPills = (c.terms || [])
+      .slice(0, 3)
+      .map((tid) => {
+        const tObj = state.termById.get(tid);
+        return `<span class="badge badge-term">${escapeHtml(tObj ? tObj.label.slice(0, 24) : tid)}</span>`;
+      })
+      .join("");
+    const methShort = (c.method || [])
+      .map((m) => m.replace("X-RAY DIFFRACTION", "X-Ray").replace("SOLUTION NMR", "NMR").replace("ELECTRON MICROSCOPY", "Cryo-EM"))
+      .join("/");
+    const resStr = c.res != null ? `${c.res.toFixed(2)}Å` : (methShort || "N/A");
+    const svgBoxId = kind === "quarantined" ? `quar-svg-${c.pdb_id}` : `cand-svg-${c.pdb_id}`;
+    const vAttr = kind === "quarantined" ? "data-qverdict" : "data-cverdict";
+    const pAttr = kind === "quarantined" ? "data-qpdb" : "data-cpdb";
+
+    return `
+      <article class="cp-card ${verdictClass}" data-cand-card="${escapeHtml(c.pdb_id)}">
+        <div class="card-top">
+          <span class="card-id">${escapeHtml(c.pdb_id)}${c.chain ? ` <small style="color:#94a3b8">Ch ${escapeHtml(c.chain)}</small>` : ""}</span>
+          <div class="card-badges">${verdictBadge}${prioBadge}</div>
+        </div>
+        <div class="card-svg" id="${svgBoxId}">${svgHtml}</div>
+        <div class="card-body">
+          <div class="cand-card-cat" title="${escapeHtml(cm.desc || cm.label)}">${escapeHtml(cm.label)}</div>
+          <div class="card-name" title="${escapeHtml(c.title || "")}">${escapeHtml(c.title || "—")}</div>
+          ${diagPills.length ? `<div class="card-diag-row">${diagPills.join("")}</div>` : ""}
+          <div class="metrics-row">
+            <span class="metric-pill">HA <b>${c.n_heavy != null ? c.n_heavy : "—"}</b></span>
+            <span class="metric-pill">Ring <b>${c.max_ring != null ? c.max_ring : "—"}</b></span>
+            <span class="metric-pill">Copies <b>${c.n_copies || 1}</b></span>
+            <span class="metric-pill">Models <b>${c.n_models || 1}</b></span>
+            <span class="metric-pill"><b>${escapeHtml(resStr)}</b></span>
+          </div>
+          ${termPills ? `<div class="pdb-pills">${termPills}</div>` : ""}
+          <div class="cand-card-triage-row">
+            <button class="btn-triage t-keep ${rev.verdict === "approve" ? "active" : ""}" ${vAttr}="approve" ${pAttr}="${escapeHtml(c.pdb_id)}" type="button">Approve</button>
+            <button class="btn-triage t-unsure ${rev.verdict === "defer" ? "active" : ""}" ${vAttr}="defer" ${pAttr}="${escapeHtml(c.pdb_id)}" type="button">Defer</button>
+            <button class="btn-triage t-remove ${rev.verdict === "reject" ? "active" : ""}" ${vAttr}="reject" ${pAttr}="${escapeHtml(c.pdb_id)}" type="button">Reject</button>
+          </div>
+        </div>
+      </article>
+    `;
+  }
+
+  function renderCandPagination(totalPages) {
+    const el = $("cand-pagination");
+    if (!el) return;
+    if (totalPages <= 1) {
+      el.innerHTML = "";
+      return;
+    }
+    const cur = state.candPage;
+    const btns = [];
+    btns.push(`<button class="page-btn" data-cp="${cur - 1}" ${cur <= 1 ? "disabled" : ""}>&larr; Prev</button>`);
+    const pages = new Set([1, totalPages, cur - 2, cur - 1, cur, cur + 1, cur + 2]);
+    const sorted = [...pages].filter((p) => p >= 1 && p <= totalPages).sort((a, b) => a - b);
+    let prev = 0;
+    for (const p of sorted) {
+      if (prev && p - prev > 1) btns.push(`<span class="dash">&hellip;</span>`);
+      btns.push(`<button class="page-btn ${p === cur ? "active" : ""}" data-cp="${p}">${p}</button>`);
+      prev = p;
+    }
+    btns.push(`<button class="page-btn" data-cp="${cur + 1}" ${cur >= totalPages ? "disabled" : ""}>Next &rarr;</button>`);
+    el.innerHTML = btns.join("");
+    for (const b of el.querySelectorAll(".page-btn")) {
+      b.addEventListener("click", () => {
+        const target = Number(b.dataset.cp);
+        if (target >= 1 && target <= totalPages && target !== state.candPage) {
+          state.candPage = target;
+          renderCandidatesWorkspace();
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        }
+      });
+    }
+  }
+
+  async function renderCandidatesWorkspace() {
     const tbody = $("cand-tbody");
-    if (!tbody || !state.corpusAudit) return;
+    const grid = $("cand-cards-grid");
+    const tableWrap = $("cand-table-wrap");
+    if (!tbody || !grid || !state.corpusAudit) return;
     const cands = state.corpusAudit.candidates || [];
     const catMeta = state.corpusAudit.candidate_category_meta || {};
     const q = state.candSearch.trim().toLowerCase();
@@ -4140,11 +4283,96 @@
       return true;
     });
 
-    if ($("cand-results-count")) {
-      $("cand-results-count").textContent = `Showing ${fmtInt(filtered.length)} of ${fmtInt(cands.length)} reconciled active candidate entries (100% with 2D/3D views)`;
+    // Apply sort
+    const prioRank = { high: 0, medium: 1, low: 2 };
+    if (state.candSort === "ha_asc") {
+      filtered.sort((a, b) => (a.n_heavy ?? 9999) - (b.n_heavy ?? 9999) || a.pdb_id.localeCompare(b.pdb_id));
+    } else if (state.candSort === "ha_desc") {
+      filtered.sort((a, b) => (b.n_heavy ?? -1) - (a.n_heavy ?? -1) || a.pdb_id.localeCompare(b.pdb_id));
+    } else if (state.candSort === "ring_desc") {
+      filtered.sort((a, b) => (b.max_ring ?? -1) - (a.max_ring ?? -1) || a.pdb_id.localeCompare(b.pdb_id));
+    } else if (state.candSort === "res_asc") {
+      filtered.sort((a, b) => (a.res ?? 999) - (b.res ?? 999) || a.pdb_id.localeCompare(b.pdb_id));
+    } else if (state.candSort === "date_desc") {
+      filtered.sort((a, b) => (b.release || "").localeCompare(a.release || "") || a.pdb_id.localeCompare(b.pdb_id));
+    } else if (state.candSort === "pdb_asc") {
+      filtered.sort((a, b) => a.pdb_id.localeCompare(b.pdb_id));
+    } else {
+      filtered.sort((a, b) => (prioRank[a.priority] ?? 3) - (prioRank[b.priority] ?? 3));
     }
 
-    tbody.innerHTML = filtered
+    const total = filtered.length;
+    const perPage = state.candPerPage || 48;
+    const totalPages = Math.max(1, Math.ceil(total / perPage));
+    if (state.candPage > totalPages) state.candPage = totalPages;
+    const start = (state.candPage - 1) * perPage;
+    const end = Math.min(start + perPage, total);
+    const slice = filtered.slice(start, end);
+    const filteredIds = filtered.map((c) => c.pdb_id);
+
+    if ($("cand-results-count")) {
+      $("cand-results-count").textContent =
+        total === 0
+          ? `0 matching candidate entries (of ${fmtInt(cands.length)} reconciled active candidates)`
+          : `Showing ${start + 1}–${end} of ${fmtInt(total)} matching active candidates (${fmtInt(cands.length)} total; 100% with 2D/3D views)`;
+    }
+
+    const isGrid = state.candViewMode === "grid";
+    grid.classList.toggle("hidden", !isGrid);
+    if (tableWrap) tableWrap.classList.toggle("hidden", isGrid);
+    if ($("btn-cand-grid")) $("btn-cand-grid").classList.toggle("active", isGrid);
+    if ($("btn-cand-table")) $("btn-cand-table").classList.toggle("active", !isGrid);
+
+    const renderSeq = ++state.candRenderSeq;
+
+    if (isGrid) {
+      grid.innerHTML = slice.length
+        ? slice.map((c) => buildCandidateCardHtml(c, catMeta, "candidates")).join("")
+        : `<div class="panel-note" style="padding:20px">No candidate entries match the current filters.</div>`;
+
+      for (const card of grid.querySelectorAll("[data-cand-card]")) {
+        card.addEventListener("click", (e) => {
+          if (e.target.closest("[data-cverdict]") || e.target.closest("[data-jump-atlas]")) return;
+          state.candidateListContext = filteredIds;
+          openCandidateDetailModal(card.dataset.candCard, "candidates");
+        });
+      }
+      for (const b of grid.querySelectorAll("[data-jump-atlas]")) {
+        b.addEventListener("click", (e) => {
+          e.stopPropagation();
+          setWorkspaceMode("atlas");
+          openDetailModal(b.dataset.jumpAtlas);
+        });
+      }
+      for (const b of grid.querySelectorAll("[data-cverdict]")) {
+        b.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const pid = b.dataset.cpdb;
+          const v = b.dataset.cverdict;
+          const cur = getCandReview(pid).verdict;
+          setCandVerdict(pid, cur === v ? "" : v);
+        });
+      }
+
+      renderCandPagination(totalPages);
+
+      if (slice.length > 0) {
+        const neededChunks = [...new Set(slice.map((c) => c.sc).filter((x) => x != null))];
+        await Promise.all(neededChunks.map((cid) => loadCandSvgChunk(cid)));
+        if (renderSeq !== state.candRenderSeq) return;
+        for (const c of slice) {
+          const box = document.getElementById(`cand-svg-${c.pdb_id}`);
+          if (!box) continue;
+          const chunk = c.sc != null ? state.candSvgCache.get(c.sc) : null;
+          const svg = chunk && chunk[c.pdb_id];
+          if (svg) box.innerHTML = svg;
+          else box.innerHTML = `<span class="svg-placeholder">2D preview unavailable</span>`;
+        }
+      }
+      return;
+    }
+
+    tbody.innerHTML = slice
       .map((c) => {
         const cm = catMeta[c.category] || { label: c.category, desc: "" };
         const prioBadge = `<span class="af-sev ${c.priority === "high" ? "high" : c.priority === "medium" ? "medium" : "low"}">${escapeHtml(c.priority)}</span>`;
@@ -4228,7 +4456,8 @@
       })
       .join("");
 
-    const filteredIds = filtered.map((c) => c.pdb_id);
+    renderCandPagination(totalPages);
+
     for (const b of tbody.querySelectorAll("[data-cand-open]")) {
       b.addEventListener("click", () => {
         state.candidateListContext = filteredIds;
@@ -4254,14 +4483,57 @@
     }
   }
 
-  function renderQuarantinedWorkspace() {
+  async function renderQuarantinedWorkspace() {
     const tbody = $("quar-tbody");
-    if (!tbody || !state.corpusAudit) return;
+    const grid = $("quar-cards-grid");
+    const tableWrap = $("quar-table-wrap");
+    if (!tbody || !grid || !state.corpusAudit) return;
     const quars = state.corpusAudit.quarantined_ambiguous || [];
     const catMeta = state.corpusAudit.candidate_category_meta || {};
+    const quarIds = quars.map((c) => c.pdb_id);
     if ($("quar-results-count")) {
       $("quar-results-count").textContent = `${quars.length} quarantined / ambiguous candidates held separately from the active review list (all ${quars.length} have interactive 2D/3D inspection views).`;
     }
+    const isGrid = state.quarViewMode === "grid";
+    grid.classList.toggle("hidden", !isGrid);
+    if (tableWrap) tableWrap.classList.toggle("hidden", isGrid);
+    if ($("btn-quar-grid")) $("btn-quar-grid").classList.toggle("active", isGrid);
+    if ($("btn-quar-table")) $("btn-quar-table").classList.toggle("active", !isGrid);
+
+    const renderSeq = ++state.quarRenderSeq;
+
+    if (isGrid) {
+      grid.innerHTML = quars.map((c) => buildCandidateCardHtml(c, catMeta, "quarantined")).join("");
+      for (const card of grid.querySelectorAll("[data-cand-card]")) {
+        card.addEventListener("click", (e) => {
+          if (e.target.closest("[data-qverdict]") || e.target.closest("[data-jump-atlas]")) return;
+          state.candidateListContext = quarIds;
+          openCandidateDetailModal(card.dataset.candCard, "quarantined");
+        });
+      }
+      for (const b of grid.querySelectorAll("[data-qverdict]")) {
+        b.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const pid = b.dataset.qpdb;
+          const v = b.dataset.qverdict;
+          const cur = getCandReview(pid).verdict;
+          setCandVerdict(pid, cur === v ? "" : v);
+        });
+      }
+      const neededChunks = [...new Set(quars.map((c) => c.sc).filter((x) => x != null))];
+      await Promise.all(neededChunks.map((cid) => loadCandSvgChunk(cid)));
+      if (renderSeq !== state.quarRenderSeq) return;
+      for (const c of quars) {
+        const box = document.getElementById(`quar-svg-${c.pdb_id}`);
+        if (!box) continue;
+        const chunk = c.sc != null ? state.candSvgCache.get(c.sc) : null;
+        const svg = chunk && chunk[c.pdb_id];
+        if (svg) box.innerHTML = svg;
+        else box.innerHTML = `<span class="svg-placeholder">2D preview unavailable</span>`;
+      }
+      return;
+    }
+
     tbody.innerHTML = quars
       .map((c) => {
         const cm = catMeta[c.category] || { label: c.category };
@@ -4307,7 +4579,6 @@
       })
       .join("");
 
-    const quarIds = quars.map((c) => c.pdb_id);
     for (const b of tbody.querySelectorAll("[data-quar-open]")) {
       b.addEventListener("click", () => {
         state.candidateListContext = quarIds;
@@ -4583,10 +4854,11 @@
       });
     }
 
-    // Candidate & Term Workspace filters
+    // Candidate & Term Workspace filters, sort, pagination & Grid/Table toggle
     if ($("cand-search-input")) {
       $("cand-search-input").addEventListener("input", (e) => {
         state.candSearch = e.target.value;
+        state.candPage = 1;
         renderCandidatesWorkspace();
       });
     }
@@ -4599,9 +4871,48 @@
       if ($(cid)) {
         $(cid).addEventListener("change", (e) => {
           state[ckey] = e.target.value;
+          state.candPage = 1;
           renderCandidatesWorkspace();
         });
       }
+    }
+    if ($("cand-sort-select")) {
+      $("cand-sort-select").addEventListener("change", (e) => {
+        state.candSort = e.target.value;
+        state.candPage = 1;
+        renderCandidatesWorkspace();
+      });
+    }
+    if ($("cand-per-page-select")) {
+      $("cand-per-page-select").addEventListener("change", (e) => {
+        state.candPerPage = Number(e.target.value) || 48;
+        state.candPage = 1;
+        renderCandidatesWorkspace();
+      });
+    }
+    if ($("btn-cand-grid")) {
+      $("btn-cand-grid").addEventListener("click", () => {
+        state.candViewMode = "grid";
+        renderCandidatesWorkspace();
+      });
+    }
+    if ($("btn-cand-table")) {
+      $("btn-cand-table").addEventListener("click", () => {
+        state.candViewMode = "table";
+        renderCandidatesWorkspace();
+      });
+    }
+    if ($("btn-quar-grid")) {
+      $("btn-quar-grid").addEventListener("click", () => {
+        state.quarViewMode = "grid";
+        renderQuarantinedWorkspace();
+      });
+    }
+    if ($("btn-quar-table")) {
+      $("btn-quar-table").addEventListener("click", () => {
+        state.quarViewMode = "table";
+        renderQuarantinedWorkspace();
+      });
     }
     if ($("term-audit-search")) {
       $("term-audit-search").addEventListener("input", (e) => {

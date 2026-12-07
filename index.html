@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261207-1145" />
+  <link rel="stylesheet" href="styles.css?v=20261207-1305" />
   <script src="https://3dmol.org/build/3Dmol-min.js"></script>
 </head>
 <body>
@@ -426,9 +426,39 @@
           <option value="defer">Deferred / Borderline</option>
           <option value="reject">Rejected / Excluded</option>
         </select>
-        <span id="cand-results-count" class="results-summary">—</span>
       </div>
-      <div class="table-wrap">
+      <div class="toolbar">
+        <div class="toolbar-left">
+          <span id="cand-results-count" class="results-summary">—</span>
+        </div>
+        <div class="toolbar-right">
+          <label class="inline-label">Sort:
+            <select id="cand-sort-select">
+              <option value="priority">Priority &amp; Category (Default)</option>
+              <option value="ha_asc">Heavy Atoms (Low &rarr; High)</option>
+              <option value="ha_desc">Heavy Atoms (High &rarr; Low)</option>
+              <option value="ring_desc">Largest Ring</option>
+              <option value="res_asc">Best Resolution</option>
+              <option value="date_desc">Newest PDB Release</option>
+              <option value="pdb_asc">PDB ID (A &rarr; Z)</option>
+            </select>
+          </label>
+          <label class="inline-label">Per page:
+            <select id="cand-per-page-select">
+              <option value="24">24</option>
+              <option value="48" selected>48</option>
+              <option value="96">96</option>
+              <option value="250">All</option>
+            </select>
+          </label>
+          <div class="view-toggle">
+            <button id="btn-cand-grid" class="icon-btn active" title="Card grid view with 2D molecular graphs" type="button">Grid</button>
+            <button id="btn-cand-table" class="icon-btn" title="Compact table view" type="button">Table</button>
+          </div>
+        </div>
+      </div>
+      <div id="cand-cards-grid" class="cards-grid"></div>
+      <div id="cand-table-wrap" class="table-wrap hidden">
         <table class="data-table cand-table">
           <thead>
             <tr>
@@ -445,15 +475,21 @@
           <tbody id="cand-tbody"></tbody>
         </table>
       </div>
+      <div class="pagination" id="cand-pagination"></div>
     </div>
 
     <!-- Tab 2: Quarantined / Ambiguous Matches (Separate Review, Interactive 2D/3D Included) -->
     <div id="ws-panel-quarantined" class="ws-panel hidden">
       <div class="ws-toolbar">
         <span class="badge badge-quarantined">QUARANTINED &mdash; SEPARATE FROM ACTIVE CANDIDATES</span>
-        <span id="quar-results-count" class="results-summary">Ambiguous historical-class overlaps, steric-clash linear artifacts, and apo buffer-only structures held out of the active candidate list for separate inspection.</span>
+        <span id="quar-results-count" class="results-summary" style="flex:1">Ambiguous historical-class overlaps, steric-clash linear artifacts, and apo buffer-only structures held out of the active candidate list for separate inspection.</span>
+        <div class="view-toggle">
+          <button id="btn-quar-grid" class="icon-btn active" title="Card grid view with 2D molecular graphs" type="button">Grid</button>
+          <button id="btn-quar-table" class="icon-btn" title="Compact table view" type="button">Table</button>
+        </div>
       </div>
-      <div class="table-wrap">
+      <div id="quar-cards-grid" class="cards-grid"></div>
+      <div id="quar-table-wrap" class="table-wrap hidden">
         <table class="data-table cand-table">
           <thead>
             <tr>
@@ -789,6 +825,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=20261207-1148"></script>
+  <script src="app.js?v=20261207-1305"></script>
 </body>
 </html>

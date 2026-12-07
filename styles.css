@@ -178,9 +178,24 @@ body.inspect-mode .card-svg svg {
 body.inspect-mode .card-triage-row {
   display: flex;
 }
-.card-verdict-keep { border-color: rgba(52, 211, 153, 0.65) !important; }
-.card-verdict-remove { border-color: rgba(248, 113, 113, 0.75) !important; opacity: 0.85; }
-.card-verdict-unsure { border-color: rgba(251, 191, 36, 0.7) !important; }
+.card-verdict-keep, .card-verdict-approve { border-color: rgba(52, 211, 153, 0.65) !important; }
+.card-verdict-remove, .card-verdict-reject { border-color: rgba(248, 113, 113, 0.75) !important; opacity: 0.85; }
+.card-verdict-unsure, .card-verdict-defer { border-color: rgba(251, 191, 36, 0.7) !important; }
+.cand-card-triage-row {
+  display: flex;
+  gap: 5px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  margin-top: auto;
+}
+.cand-card-cat {
+  font-size: 0.69rem;
+  font-weight: 600;
+  color: #93c5fd;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 /* Modal Inspection / Triage Header & Audit Banner */
 .modal-header-main { flex: 1; min-width: 0; }
