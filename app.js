@@ -1358,6 +1358,53 @@
     }
   }
 
+  function attachEllipsisJump(el, totalPages, onJump) {
+    for (const eb of el.querySelectorAll(".page-ellipsis-btn")) {
+      eb.addEventListener("click", () => {
+        const inp = document.createElement("input");
+        inp.type = "number";
+        inp.min = "1";
+        inp.max = String(totalPages);
+        inp.inputMode = "numeric";
+        inp.className = "page-ellipsis-input";
+        inp.placeholder = `1–${totalPages}`;
+        inp.setAttribute("aria-label", `Enter page number (1 to ${totalPages})`);
+
+        let done = false;
+        const restore = () => {
+          if (done) return;
+          done = true;
+          if (inp.parentNode) inp.replaceWith(eb);
+        };
+        const commit = () => {
+          const n = parseInt(String(inp.value), 10);
+          if (!Number.isFinite(n)) {
+            restore();
+            return;
+          }
+          done = true;
+          const target = Math.max(1, Math.min(totalPages, n));
+          if (!onJump(target) && inp.parentNode) {
+            inp.replaceWith(eb);
+          }
+        };
+
+        inp.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            commit();
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            restore();
+          }
+        });
+        inp.addEventListener("blur", restore);
+        eb.replaceWith(inp);
+        inp.focus();
+      });
+    }
+  }
+
   function renderPagination(totalPages) {
     const el = $("pagination");
     if (totalPages <= 1) {
@@ -1372,46 +1419,29 @@
     const sorted = [...pages].filter((p) => p >= 1 && p <= totalPages).sort((a, b) => a - b);
     let prev = 0;
     for (const p of sorted) {
-      if (prev && p - prev > 1) btns.push(`<span class="dash">&hellip;</span>`);
+      if (prev && p - prev > 1) {
+        btns.push(`<button class="page-btn page-ellipsis-btn" type="button" title="Click to enter a page number">&hellip;</button>`);
+      }
       btns.push(`<button class="page-btn ${p === cur ? "active" : ""}" data-p="${p}">${p}</button>`);
       prev = p;
     }
     btns.push(`<button class="page-btn" data-p="${cur + 1}" ${cur >= totalPages ? "disabled" : ""}>Next &rarr;</button>`);
-    btns.push(
-      `<form class="page-jump" aria-label="Jump to page">` +
-        `<span class="page-jump-label">Go to</span>` +
-        `<input class="page-jump-input" type="number" min="1" max="${totalPages}" value="${cur}" inputmode="numeric" aria-label="Page number (1 to ${totalPages})" />` +
-        `<span class="page-jump-total">/ ${totalPages}</span>` +
-        `<button class="page-btn page-jump-btn" type="submit">Go</button>` +
-      `</form>`
-    );
     el.innerHTML = btns.join("");
 
-    const goToPage = (raw) => {
-      const n = parseInt(String(raw), 10);
-      if (!Number.isFinite(n)) return;
-      const target = Math.max(1, Math.min(totalPages, n));
-      if (target !== state.page) {
+    const goToPage = (target) => {
+      if (target >= 1 && target <= totalPages && target !== state.page) {
         state.page = target;
         renderPage();
         window.scrollTo({ top: 0, behavior: "smooth" });
+        return true;
       }
+      return false;
     };
 
     for (const b of el.querySelectorAll(".page-btn[data-p]")) {
-      b.addEventListener("click", () => goToPage(b.dataset.p));
+      b.addEventListener("click", () => goToPage(Number(b.dataset.p)));
     }
-    const jumpForm = el.querySelector(".page-jump");
-    const jumpInput = el.querySelector(".page-jump-input");
-    if (jumpInput) {
-      jumpInput.addEventListener("focus", () => jumpInput.select());
-    }
-    if (jumpForm && jumpInput) {
-      jumpForm.addEventListener("submit", (e) => {
-        e.preventDefault();
-        goToPage(jumpInput.value);
-      });
-    }
+    attachEllipsisJump(el, totalPages, goToPage);
   }
 
   function applyFiltersAndRender() {
@@ -4390,44 +4420,27 @@
     const sorted = [...pages].filter((p) => p >= 1 && p <= totalPages).sort((a, b) => a - b);
     let prev = 0;
     for (const p of sorted) {
-      if (prev && p - prev > 1) btns.push(`<span class="dash">&hellip;</span>`);
+      if (prev && p - prev > 1) {
+        btns.push(`<button class="page-btn page-ellipsis-btn" type="button" title="Click to enter a page number">&hellip;</button>`);
+      }
       btns.push(`<button class="page-btn ${p === cur ? "active" : ""}" data-cp="${p}">${p}</button>`);
       prev = p;
     }
     btns.push(`<button class="page-btn" data-cp="${cur + 1}" ${cur >= totalPages ? "disabled" : ""}>Next &rarr;</button>`);
-    btns.push(
-      `<form class="page-jump" aria-label="Jump to candidate page">` +
-        `<span class="page-jump-label">Go to</span>` +
-        `<input class="page-jump-input" type="number" min="1" max="${totalPages}" value="${cur}" inputmode="numeric" aria-label="Page number (1 to ${totalPages})" />` +
-        `<span class="page-jump-total">/ ${totalPages}</span>` +
-        `<button class="page-btn page-jump-btn" type="submit">Go</button>` +
-      `</form>`
-    );
     el.innerHTML = btns.join("");
-    const goToCandPage = (raw) => {
-      const n = parseInt(String(raw), 10);
-      if (!Number.isFinite(n)) return;
-      const target = Math.max(1, Math.min(totalPages, n));
-      if (target !== state.candPage) {
+    const goToCandPage = (target) => {
+      if (target >= 1 && target <= totalPages && target !== state.candPage) {
         state.candPage = target;
         renderCandidatesWorkspace();
         window.scrollTo({ top: 0, behavior: "smooth" });
+        return true;
       }
+      return false;
     };
     for (const b of el.querySelectorAll(".page-btn[data-cp]")) {
-      b.addEventListener("click", () => goToCandPage(b.dataset.cp));
+      b.addEventListener("click", () => goToCandPage(Number(b.dataset.cp)));
     }
-    const jumpForm = el.querySelector(".page-jump");
-    const jumpInput = el.querySelector(".page-jump-input");
-    if (jumpInput) {
-      jumpInput.addEventListener("focus", () => jumpInput.select());
-    }
-    if (jumpForm && jumpInput) {
-      jumpForm.addEventListener("submit", (e) => {
-        e.preventDefault();
-        goToCandPage(jumpInput.value);
-      });
-    }
+    attachEllipsisJump(el, totalPages, goToCandPage);
   }
 
   async function renderCandidatesWorkspace() {
