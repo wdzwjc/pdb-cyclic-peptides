@@ -3065,9 +3065,11 @@
         }
         if (Array.isArray(cd.atlas_related) && cd.atlas_related.length > 0) {
           const relBtns = cd.atlas_related.map((ar) => {
-            const lbl = ar.match_type === "exact_sequence_in_confirmed_atlas"
-              ? `${ar.gid} (exact sequence, PDBs: ${(ar.pdbs || []).join(",")})`
-              : `${ar.gid} (${Math.round((ar.score || 0) * 100)}% 4-mer match, PDBs: ${(ar.pdbs || []).join(",")})`;
+            const lbl = ar.match_type === "exact_2d_graph_in_confirmed_atlas"
+              ? `${ar.gid} (exact 2D graph, PDBs: ${(ar.pdbs || []).join(",")})`
+              : ar.match_type === "exact_sequence_in_confirmed_atlas"
+                ? `${ar.gid} (exact sequence, PDBs: ${(ar.pdbs || []).join(",")})`
+                : `${ar.gid} (${Math.round((ar.score || 0) * 100)}% 4-mer match, PDBs: ${(ar.pdbs || []).join(",")})`;
             return `<button class="sibling-jump-btn" data-cand-jump-gid="${escapeHtml(ar.gid)}" type="button">${escapeHtml(lbl)}</button>`;
           }).join(" ");
           rows.push(`<div class="cand-disclosure-row is-link"><b>Related Confirmed Atlas Entry (existing confirmed graph, NOT a rejection):</b> ${relBtns}</div>`);
@@ -4191,7 +4193,12 @@
     }
     if (Array.isArray(c.atlas_related) && c.atlas_related.length > 0) {
       const ar = c.atlas_related[0];
-      diagPills.push(`<button class="badge-atlas-rel" data-jump-atlas="${escapeHtml(ar.gid)}" type="button" title="Related confirmed atlas entry (not a rejection): ${escapeHtml(ar.name || ar.gid)}">${ar.match_type === "exact_sequence_in_confirmed_atlas" ? "Exact seq in" : "Related to"} ${escapeHtml(ar.gid)} &rarr;</button>`);
+      const relPrefix = ar.match_type === "exact_2d_graph_in_confirmed_atlas"
+        ? "Exact 2D graph in"
+        : ar.match_type === "exact_sequence_in_confirmed_atlas"
+          ? "Exact seq in"
+          : "Related to";
+      diagPills.push(`<button class="badge-atlas-rel" data-jump-atlas="${escapeHtml(ar.gid)}" type="button" title="Related confirmed atlas entry (not a rejection): ${escapeHtml(ar.name || ar.gid)}">${relPrefix} ${escapeHtml(ar.gid)} &rarr;</button>`);
     }
 
     const cachedChunk = c.sc != null ? state.candSvgCache.get(c.sc) : null;
@@ -4424,7 +4431,14 @@
           ? `<div class="badge-dkp-fixed" title="${escapeHtml(c.target_fixed.note)}">Target fixed: ${escapeHtml(c.target_fixed.from_ccd)} &rarr; ${escapeHtml(c.target_fixed.to_ccd)}</div>`
           : "";
         const atlasRelHtml = Array.isArray(c.atlas_related) && c.atlas_related.length > 0
-          ? c.atlas_related.slice(0, 2).map((ar) => `<button class="badge-atlas-rel" data-jump-atlas="${escapeHtml(ar.gid)}" type="button" title="Related confirmed atlas entry (not a rejection): ${escapeHtml(ar.name || ar.gid)}">${ar.match_type === "exact_sequence_in_confirmed_atlas" ? "Exact seq in" : "Related to"} ${escapeHtml(ar.gid)} &rarr;</button>`).join(" ")
+          ? c.atlas_related.slice(0, 2).map((ar) => {
+              const relPrefix = ar.match_type === "exact_2d_graph_in_confirmed_atlas"
+                ? "Exact 2D graph in"
+                : ar.match_type === "exact_sequence_in_confirmed_atlas"
+                  ? "Exact seq in"
+                  : "Related to";
+              return `<button class="badge-atlas-rel" data-jump-atlas="${escapeHtml(ar.gid)}" type="button" title="Related confirmed atlas entry (not a rejection): ${escapeHtml(ar.name || ar.gid)}">${relPrefix} ${escapeHtml(ar.gid)} &rarr;</button>`;
+            }).join(" ")
           : "";
         const discChips = [];
         if ((c.n_frags || 1) > 1) discChips.push(`<span class="badge-cand-disc">${c.n_frags} frags (open)</span>`);
@@ -4690,7 +4704,7 @@
       const nCur = Math.max(0, excls.length - nIns - nLow - nHa);
       strip.innerHTML = `
         <div><b>Read-Only Historical Reconciliation Ledger:</b> Checked all <b>${rec.starting_candidates || 222}</b> starting candidates against <b>${lsum.total_rejected_events_absent_from_head || rec.historical_rejected_events_checked || 151}</b> historical rejection events (<b>${lsum.unique_rejected_gids || 138}</b> unique GIDs, <b>${lsum.unique_rejected_pdbs || 92}</b> unique PDBs across full git history &amp; review exports), cleanly distinguished from <b>${lsum.total_merged_or_remapped_events || rec.historical_merged_events_distinguished || 65}</b> historical ID merges/remaps (merges are NOT rejections).</div>
-        <div><b>Reconciled Outcome:</b> <b>${excls.length}</b> excluded entities (<b>${nIns}</b> Insulins + <b>${nLow}</b> low-priority DKPs${nCur ? ` + <b>${nCur}</b> curator-rejected` : ""}${nHa ? ` + <b>${nHa}</b> &gt;256 HA` : ""}) &middot; <b>${rec.merged_into_atlas_count || 0}</b> merged into Confirmed Atlas (<b>${rec.merged_into_atlas_graphs || 0}</b> new graphs &le;256 HA) &middot; <b>${rec.quarantined_ambiguous_count ?? 0}</b> quarantined &middot; <b>${rec.active_reviewable_count ?? 40}</b> remaining active candidates. Persistent regression check: <code>${escapeHtml(rec.regression_check || "filter_code/test_candidate_reconciliation.py")}</code> &middot; <a href="data/historical_exclusions.json" target="_blank" rel="noopener">Download full historical_exclusions.json &nearr;</a></div>
+        <div><b>Reconciled Outcome:</b> <b>${excls.length}</b> excluded entities (<b>${nIns}</b> Insulins + <b>${nLow}</b> low-priority DKPs${nCur ? ` + <b>${nCur}</b> curator-rejected` : ""}${nHa ? ` + <b>${nHa}</b> &gt;256 HA` : ""}) &middot; <b>${rec.merged_into_atlas_count || 0}</b> merged into Confirmed Atlas (<b>${rec.merged_into_atlas_graphs || 0}</b> new graphs &le;256 HA) &middot; <b>${rec.quarantined_ambiguous_count ?? 0}</b> quarantined &middot; <b>${rec.active_reviewable_count ?? 38}</b> remaining active candidates. Persistent regression check: <code>${escapeHtml(rec.regression_check || "filter_code/test_candidate_reconciliation.py")}</code> &middot; <a href="data/historical_exclusions.json" target="_blank" rel="noopener">Download full historical_exclusions.json &nearr;</a></div>
       `;
     }
     if ($("excl-results-count")) {

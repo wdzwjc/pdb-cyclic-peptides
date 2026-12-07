@@ -31,7 +31,7 @@
       </div>
       <div class="topbar-actions">
         <button id="btn-newly-suspected" class="btn btn-suspected" type="button" title="One-click filter: show all confirmed atlas entries with newly suspected structural/data issues across any PDB, AU copy, or NMR model (read-only diagnostic)">All Newly Suspected (<span id="newly-suspected-count">992</span>)</button>
-        <button id="btn-corpus-workspace" class="btn btn-candidates" type="button" title="Open separate Candidate Entries Review (reconciled non-atlas PDBs with interactive 2D/3D views) and Corpus-Wide PDB Term &amp; Synonym Coverage Audit (263,763 mmCIFs)">Candidate Review (<span id="candidate-total-count">40</span>) &amp; Term Audit</button>
+        <button id="btn-corpus-workspace" class="btn btn-candidates" type="button" title="Open separate Candidate Entries Review (reconciled non-atlas PDBs with interactive 2D/3D views) and Corpus-Wide PDB Term &amp; Synonym Coverage Audit (263,763 mmCIFs)">Candidate Review (<span id="candidate-total-count">38</span>) &amp; Term Audit</button>
         <button id="btn-inspect-mode" class="btn btn-inspect" type="button" title="Toggle Inspection Mode: bold macrocycle ring highlight, larger 2D cards, diagnostic badges, and K/R/U triage shortcuts">Inspection Mode: OFF</button>
         <button id="btn-bold-ring" class="btn btn-outline" type="button" title="Emphasize macrocycle ring in 2D and 3D">Bold Ring: OFF</button>
         <button id="btn-methodology" class="btn btn-outline" type="button">Methodology &amp; Code</button>
@@ -391,9 +391,9 @@
       </div>
       <div class="corpus-ws-actions">
         <div class="segmented segmented-4" id="corpus-ws-tabs">
-          <button class="seg-btn active" data-wstab="candidates" type="button">Active Candidates (<span id="ws-cand-tab-count">40</span>)</button>
+          <button class="seg-btn active" data-wstab="candidates" type="button">Active Candidates (<span id="ws-cand-tab-count">38</span>)</button>
           <button class="seg-btn" data-wstab="quarantined" type="button">Quarantined / Ambiguous (<span id="ws-quar-tab-count">0</span>)</button>
-          <button class="seg-btn" data-wstab="excluded" type="button">Historical Exclusions (<span id="ws-excl-tab-count">124</span>)</button>
+          <button class="seg-btn" data-wstab="excluded" type="button">Historical Exclusions (<span id="ws-excl-tab-count">126</span>)</button>
           <button class="seg-btn" data-wstab="terms" type="button">Evidenced Terms &amp; Confounders (40)</button>
         </div>
         <button id="btn-export-cand-reviews" class="btn btn-outline" type="button" title="Export your candidate Approve/Defer/Reject verdicts as JSON">Export Candidate Verdicts (<span id="cand-review-count">0</span>)</button>
@@ -408,7 +408,7 @@
       <div class="ws-toolbar">
         <input id="cand-search-input" type="search" placeholder="Search candidate PDB ID, title, sequence, raw term..." />
         <select id="cand-cat-select">
-          <option value="all">All Candidate Categories (40)</option>
+          <option value="all">All Candidate Categories (38)</option>
         </select>
         <select id="cand-prio-select">
           <option value="all">All Priorities</option>
@@ -510,7 +510,7 @@
       <div id="excl-summary-strip" class="excl-summary-strip"></div>
       <div class="ws-toolbar">
         <span class="badge-excluded">READ-ONLY &mdash; HISTORICALLY REMOVED ENTITIES</span>
-        <span id="excl-results-count" class="results-summary" style="flex:1">124 excluded entities (9 Insulins + 33 low-priority DKPs + 17 curator-rejected + 65 &gt;256 HA; read-only 2D/3D inspection preserved).</span>
+        <span id="excl-results-count" class="results-summary" style="flex:1">126 excluded entities (9 Insulins + 33 low-priority DKPs + 19 curator-rejected + 65 &gt;256 HA; read-only 2D/3D inspection preserved).</span>
         <div class="view-toggle">
           <button id="btn-excl-grid" class="icon-btn active" title="Card grid view with 2D molecular graphs" type="button">Grid</button>
           <button id="btn-excl-table" class="icon-btn" title="Compact table view" type="button">Table</button>
@@ -832,6 +832,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=20261207-1539"></script>
+  <script src="app.js?v=20261207-1552"></script>
 </body>
 </html>

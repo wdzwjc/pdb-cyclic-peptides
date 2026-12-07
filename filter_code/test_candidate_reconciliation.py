@@ -133,11 +133,42 @@ def main() -> int:
     if "CP03133" in atlas_by_id or not ({"6CG4", "6CG5"} <= s_exc):
         errors.append(">256 HA 6CG4/6CG5 (retired CP03133) must be in excluded_historical_matches, not confirmed atlas")
 
-    # 4. Verify ZERO historically removed entities, ZERO low/high-priority candidates, ZERO curator-rejected candidates (incl. 6RK9), & ZERO cofactor/buffer mis-targets
+    # 4. Verify ZERO historically removed entities, ZERO low/high-priority candidates, ZERO curator-rejected candidates (incl. 6RK9, 6S5P, 1V4F), & ZERO cofactor/buffer mis-targets
     curator_rejected_all = {
         "3O24", "4Y5T", "5BV0", "2WFU", "2WFV", "1HOY", "6S7G", "8AN9",
         "5UI7", "1E4X", "7AXP", "3F58", "5DXG", "8R8V", "8TOQ", "6T2E", "6RK9",
+        "6S5P", "1V4F",
     }
+    # Verify all 8 symmetry-expanded multi-chain cyclic peptides are reconstructed and closed
+    expected_symm_cps = {
+        "6UGB": (3, 27, 78, None),
+        "6UF4": (2, 30, 78, "CP00868"),
+        "6UF7": (2, 30, 82, None),
+        "6UDR": (2, 30, 84, "CP00968"),
+        "6UF8": (2, 36, 96, None),
+        "6UF9": (2, 72, 204, "CP02298"),
+        "1VWF": (2, 52, 120, None),
+        "6S0Y": (2, 22, 223, None),
+    }
+    act_by_pdb = {c["pdb_id"]: c for c in active}
+    for spdb, (exp_nch, exp_ring, exp_ha, exp_atlas) in expected_symm_cps.items():
+        if spdb not in act_by_pdb:
+            errors.append(f"Expected reconstructed symmetry CP {spdb} missing from active candidates")
+            continue
+        sc = act_by_pdb[spdb]
+        if sc.get("n_frags") != 1 or sc.get("max_ring") != exp_ring or sc.get("n_heavy") != exp_ha or sc.get("has_symm_links"):
+            errors.append(
+                f"Reconstructed symmetry CP {spdb} mismatch: frags={sc.get('n_frags')}, ring={sc.get('max_ring')}!={exp_ring}, ha={sc.get('n_heavy')}!={exp_ha}, symm={sc.get('has_symm_links')}"
+            )
+        sdet = json.load(open(SITE_DIR / sc["detail_file"]))
+        scp0 = sdet["copies"][0]
+        if len(scp0.get("auth_chains", [])) != exp_nch:
+            errors.append(f"Reconstructed symmetry CP {spdb} expected {exp_nch} chains, got {scp0.get('auth_chains')}")
+        if exp_atlas and not any(
+            ar.get("gid") == exp_atlas and ar.get("match_type") == "exact_2d_graph_in_confirmed_atlas"
+            for ar in (sc.get("atlas_related") or [])
+        ):
+            errors.append(f"Reconstructed symmetry CP {spdb} missing exact_2d_graph_in_confirmed_atlas link to {exp_atlas}")
     for q in quarantined:
         if q["pdb_id"] in curator_rejected_all:
             errors.append(f"Quarantined candidate {q['pdb_id']} was already curator-rejected and must remain in excluded_historical_matches")
