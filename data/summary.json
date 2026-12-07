@@ -40,7 +40,7 @@
   "proposed_removal_graphs": 0,
   "manually_removed_count": 91,
   "nmr_average_companion_pdbs": 0,
-  "data_version": "20261206-2345",
+  "data_version": "20261207-1100-cand-reconciled-2d3d",
   "metal_coordinated_graphs": 118,
   "metal_coordinated_instances": 132,
   "virtual_metal_ions_total": 174,
@@ -113,6 +113,13 @@
     "failed_or_skipped": 0,
     "evidenced_term_families": 36,
     "confounder_families": 4,
-    "candidate_entries_for_review": 222
+    "starting_candidate_entries": 222,
+    "candidate_entries_for_review": 205,
+    "excluded_previously_removed_candidates": 9,
+    "quarantined_ambiguous_candidates": 8,
+    "candidates_with_interactive_2d3d": 213,
+    "dkp_target_corrections": 16,
+    "historical_exclusions_ledger": "data/historical_exclusions.json",
+    "regression_check": "filter_code/test_candidate_reconciliation.py"
   }
 }

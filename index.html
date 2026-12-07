@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261206-2345" />
+  <link rel="stylesheet" href="styles.css?v=20261207-1100" />
   <script src="https://3dmol.org/build/3Dmol-min.js"></script>
 </head>
 <body>
@@ -31,7 +31,7 @@
       </div>
       <div class="topbar-actions">
         <button id="btn-newly-suspected" class="btn btn-suspected" type="button" title="One-click filter: show all confirmed atlas entries with newly suspected structural/data issues across any PDB, AU copy, or NMR model (read-only diagnostic)">All Newly Suspected (<span id="newly-suspected-count">992</span>)</button>
-        <button id="btn-corpus-workspace" class="btn btn-candidates" type="button" title="Open separate Candidate Entries Review (222 non-atlas PDBs) and Corpus-Wide PDB Term &amp; Synonym Coverage Audit (263,763 mmCIFs)">Candidate Review (<span id="candidate-total-count">222</span>) &amp; Term Audit</button>
+        <button id="btn-corpus-workspace" class="btn btn-candidates" type="button" title="Open separate Candidate Entries Review (reconciled non-atlas PDBs with interactive 2D/3D views) and Corpus-Wide PDB Term &amp; Synonym Coverage Audit (263,763 mmCIFs)">Candidate Review (<span id="candidate-total-count">205</span>) &amp; Term Audit</button>
         <button id="btn-inspect-mode" class="btn btn-inspect" type="button" title="Toggle Inspection Mode: bold macrocycle ring highlight, larger 2D cards, diagnostic badges, and K/R/U triage shortcuts">Inspection Mode: OFF</button>
         <button id="btn-bold-ring" class="btn btn-outline" type="button" title="Emphasize macrocycle ring in 2D and 3D">Bold Ring: OFF</button>
         <button id="btn-methodology" class="btn btn-outline" type="button">Methodology &amp; Code</button>
@@ -390,8 +390,10 @@
         <p id="corpus-ws-subtitle" class="corpus-ws-sub">Full-archive scan of 263,763 / 263,763 PDB mmCIFs (0 failed/skipped) + 52,302 wwPDB CCD definitions + 5,911 3D-inspected non-atlas candidates. Candidate entries are kept strictly separate from the 3,022 confirmed atlas 2D graphs.</p>
       </div>
       <div class="corpus-ws-actions">
-        <div class="segmented segmented-2" id="corpus-ws-tabs">
-          <button class="seg-btn active" data-wstab="candidates" type="button">Candidate Entries for Review (<span id="ws-cand-tab-count">222</span>)</button>
+        <div class="segmented segmented-4" id="corpus-ws-tabs">
+          <button class="seg-btn active" data-wstab="candidates" type="button">Active Candidates (<span id="ws-cand-tab-count">205</span>)</button>
+          <button class="seg-btn" data-wstab="quarantined" type="button">Quarantined / Ambiguous (<span id="ws-quar-tab-count">8</span>)</button>
+          <button class="seg-btn" data-wstab="excluded" type="button">Historical Exclusions (<span id="ws-excl-tab-count">9</span>)</button>
           <button class="seg-btn" data-wstab="terms" type="button">Evidenced Terms &amp; Confounders (40)</button>
         </div>
         <button id="btn-export-cand-reviews" class="btn btn-outline" type="button" title="Export your candidate Approve/Defer/Reject verdicts as JSON">Export Candidate Verdicts (<span id="cand-review-count">0</span>)</button>
@@ -406,7 +408,7 @@
       <div class="ws-toolbar">
         <input id="cand-search-input" type="search" placeholder="Search candidate PDB ID (3F58, 1NM6, 6CG4, 9JQG), title, sequence, raw term..." />
         <select id="cand-cat-select">
-          <option value="all">All Candidate Categories (222)</option>
+          <option value="all">All Candidate Categories (205)</option>
         </select>
         <select id="cand-prio-select">
           <option value="all">All Priorities</option>
@@ -430,13 +432,13 @@
         <table class="data-table cand-table">
           <thead>
             <tr>
-              <th>PDB</th>
+              <th>PDB &amp; 2D/3D View</th>
               <th>Candidate Category &amp; Priority</th>
               <th>Structure Title &amp; Sequence / Ligand</th>
-              <th>HA / Ring</th>
+              <th>HA / Ring / Copies</th>
               <th>Method / Res</th>
               <th>Matched Terms &amp; Original Synonyms</th>
-              <th>Mechanistic Audit Reason &amp; Sources</th>
+              <th>Mechanistic Audit Reason &amp; Disclosures</th>
               <th>Curator Triage</th>
             </tr>
           </thead>
@@ -445,7 +447,51 @@
       </div>
     </div>
 
-    <!-- Tab 2: Evidenced PDB Term & Synonym Catalog -->
+    <!-- Tab 2: Quarantined / Ambiguous Matches (Separate Review, Interactive 2D/3D Included) -->
+    <div id="ws-panel-quarantined" class="ws-panel hidden">
+      <div class="ws-toolbar">
+        <span class="badge badge-quarantined">QUARANTINED &mdash; SEPARATE FROM ACTIVE CANDIDATES</span>
+        <span id="quar-results-count" class="results-summary">Ambiguous historical-class overlaps, steric-clash linear artifacts, and apo buffer-only structures held out of the active candidate list for separate inspection.</span>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table cand-table">
+          <thead>
+            <tr>
+              <th>PDB &amp; 2D/3D View</th>
+              <th>Original Category</th>
+              <th>Structure Title &amp; Sequence / Ligand</th>
+              <th>HA / Ring / Copies</th>
+              <th>Quarantine Class &amp; Related Historical IDs</th>
+              <th>Quarantine Evidence &amp; Rationale</th>
+              <th>Curator Triage</th>
+            </tr>
+          </thead>
+          <tbody id="quar-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Tab 3: Historical Exclusions Ledger (Read-Only Provenance) -->
+    <div id="ws-panel-excluded" class="ws-panel hidden">
+      <div id="excl-summary-strip" class="excl-summary-strip"></div>
+      <div class="table-wrap">
+        <table class="data-table cand-table">
+          <thead>
+            <tr>
+              <th>Excluded Candidate PDB</th>
+              <th>Original Candidate Category</th>
+              <th>Structure Title &amp; Deposited Entity</th>
+              <th>Action Type</th>
+              <th>Matched Historical ID(s) &amp; Commit</th>
+              <th>Entity-Level Match Evidence &amp; Preserved Rationale</th>
+            </tr>
+          </thead>
+          <tbody id="excl-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Tab 4: Evidenced PDB Term & Synonym Catalog -->
     <div id="ws-panel-terms" class="ws-panel hidden">
       <div class="ws-toolbar">
         <input id="term-audit-search" type="search" placeholder="Search normalized term, preserved raw synonym (NOR, cyclo(...), kalata, TMC-95A, c-di-GMP)..." />
@@ -487,13 +533,14 @@
   <div id="detail-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
     <div class="modal-backdrop" id="modal-backdrop"></div>
     <div class="modal-dialog">
+      <div id="modal-cand-banner" class="cand-modal-banner hidden"></div>
       <div class="modal-header">
         <div class="modal-header-main">
           <div class="modal-title-row">
             <div class="modal-nav-group">
-              <button id="btn-modal-prev" class="btn-mini" type="button" title="Previous filtered CP (Left Arrow)">&larr; Prev</button>
+              <button id="btn-modal-prev" class="btn-mini" type="button" title="Previous entry (Left Arrow)">&larr; Prev</button>
               <span id="modal-pos" class="modal-pos">1 / 1</span>
-              <button id="btn-modal-next" class="btn-mini" type="button" title="Next filtered CP (Right Arrow)">Next &rarr;</button>
+              <button id="btn-modal-next" class="btn-mini" type="button" title="Next entry (Right Arrow)">Next &rarr;</button>
             </div>
             <h2 id="modal-title">CP00001</h2>
             <span id="modal-old-id" class="badge badge-neutral hidden"></span>
@@ -505,11 +552,20 @@
           <p id="modal-name" class="modal-subtitle"></p>
         </div>
         <div class="modal-triage-bar">
-          <span class="triage-label">Verdict:</span>
-          <button id="btn-verdict-keep" class="btn-triage t-keep" data-verdict="keep" type="button" title="Mark Keep (Shortcut: K)">[K] Keep</button>
-          <button id="btn-verdict-remove" class="btn-triage t-remove" data-verdict="remove" type="button" title="Mark Remove (Shortcut: R)">[R] Remove</button>
-          <button id="btn-verdict-unsure" class="btn-triage t-unsure" data-verdict="unsure" type="button" title="Mark Unsure (Shortcut: U)">[U] Unsure</button>
-          <button id="btn-verdict-clear" class="btn-mini" type="button" title="Clear verdict">Clear</button>
+          <div id="modal-atlas-triage" class="triage-group-inline">
+            <span class="triage-label">Verdict:</span>
+            <button id="btn-verdict-keep" class="btn-triage t-keep" data-verdict="keep" type="button" title="Mark Keep (Shortcut: K)">[K] Keep</button>
+            <button id="btn-verdict-remove" class="btn-triage t-remove" data-verdict="remove" type="button" title="Mark Remove (Shortcut: R)">[R] Remove</button>
+            <button id="btn-verdict-unsure" class="btn-triage t-unsure" data-verdict="unsure" type="button" title="Mark Unsure (Shortcut: U)">[U] Unsure</button>
+            <button id="btn-verdict-clear" class="btn-mini" type="button" title="Clear verdict">Clear</button>
+          </div>
+          <div id="modal-cand-triage" class="triage-group-inline hidden">
+            <span class="triage-label">Candidate Triage:</span>
+            <button id="btn-cand-approve" class="btn-triage t-keep" data-cmodal-verdict="approve" type="button">Approve</button>
+            <button id="btn-cand-defer" class="btn-triage t-unsure" data-cmodal-verdict="defer" type="button">Defer</button>
+            <button id="btn-cand-reject" class="btn-triage t-remove" data-cmodal-verdict="reject" type="button">Reject</button>
+            <button id="btn-cand-clear" class="btn-mini" type="button">Clear</button>
+          </div>
           <button id="modal-close" class="close-btn" type="button" aria-label="Close">&times;</button>
         </div>
       </div>
@@ -625,6 +681,7 @@
             <div id="atom-inspector" class="atom-inspector">
               <span class="atom-inspector-hint">Click any atom in the 2D graph or 3D viewer to inspect its PDB residue, coordinates, bond lengths &amp; overlaps.</span>
             </div>
+            <div id="modal-cand-disclosures" class="cand-modal-disclosures hidden"></div>
             <div id="bond-outliers-panel" class="bond-outliers-panel hidden"></div>
             <div id="audit-findings-panel" class="audit-findings-panel hidden"></div>
           </div>
@@ -719,16 +776,16 @@
         <h3>7. Atlas-Wide Structural Review &amp; Conformer Diagnostics (Read-Only)</h3>
         <p>Every atlas 2D graph (<strong>3,022</strong>), PDB instance (<strong>3,922</strong> across <strong>3,596</strong> PDBs), asymmetric-unit copy (<strong>6,745</strong>), and ensemble model (<strong>25,312</strong> conformers; 0 skipped/failed) is audited against deposited 3D geometry, wwPDB <code>_pdbx_validate_*</code> records, <code>_pdbx_unobs_or_zero_occ_*</code> / <code>_pdbx_poly_seq_scheme</code> tables, <code>_struct_conn</code> linkages, and wwPDB CCD non-leaving atom &amp; D/L stereochemical definitions. Findings explicitly separate <strong>Newly Suspected</strong> issues from <strong>Existing Annotations</strong> (such as explicit curator <code>bad for training</code> flags, NMR companion average disclosures, and topology notes) and exclude <strong>Normal Variation</strong> (cis-proline/N-Me amides, chemically displaced crosslink leaving groups, minor &lt;0.10 &Aring; unflagged bond fluctuations, and &gt;0.25 altloc occupancies). No automatic structural repairs, removals, or training exclusions are applied.</p>
 
-        <h3>8. Corpus-Wide PDB Term Coverage &amp; Separate Candidate Review</h3>
-        <p>All <strong>263,763 / 263,763</strong> PDB mmCIF files in the archive (0 errors) and <strong>52,302</strong> wwPDB CCD definitions were scanned across <code>_struct.title</code>, <code>_struct.pdbx_descriptor</code>, <code>_struct_keywords</code>, <code>_entity</code> descriptions/synonyms, <code>_pdbx_molecule_features</code> (BIRD/PRD), <code>_struct_ref</code> (including <code>NOR</code> for NORINE), <code>_chem_comp</code> names/synonyms, <code>_pdbx_struct_mod_residue</code>, <code>_struct_conn</code>, and <code>_citation.title</code>. Synonyms are normalized into <strong>36 positive term families</strong> (preserving original raw terms and counts) alongside <strong>4 documented false-positive confounder classes</strong>, and <strong>222 non-atlas candidate entries</strong> verified by 3D covalent graph analysis are exposed in a dedicated review workspace strictly separate from the confirmed atlas.</p>
+        <h3>8. Corpus-Wide PDB Term Coverage, Historical Reconciliation &amp; Separate Candidate Review</h3>
+        <p>All <strong>263,763 / 263,763</strong> PDB mmCIF files in the archive (0 errors) and <strong>52,302</strong> wwPDB CCD definitions were scanned across <code>_struct.title</code>, <code>_struct.pdbx_descriptor</code>, <code>_struct_keywords</code>, <code>_entity</code> descriptions/synonyms, <code>_pdbx_molecule_features</code> (BIRD/PRD), <code>_struct_ref</code> (including <code>NOR</code> for NORINE), <code>_chem_comp</code> names/synonyms, <code>_pdbx_struct_mod_residue</code>, <code>_struct_conn</code>, and <code>_citation.title</code>. Synonyms are normalized into <strong>36 positive term families</strong> (preserving original raw terms and counts) alongside <strong>4 documented false-positive confounder classes</strong>. The initial <strong>222</strong> non-atlas candidates were reconciled at the molecular-entity level against the complete git removal/merge ledger (<code>data/historical_exclusions.json</code>; <strong>151</strong> rejected events cleanly distinguished from <strong>65</strong> historical ID merges/remaps) and guarded by <code>filter_code/test_candidate_reconciliation.py</code>: <strong>9</strong> previously removed Insulin entities (matching curator-rejected <code>CP03058</code>/<code>CP03059</code>/<code>CP03038</code>) are excluded with preserved provenance, <strong>8</strong> ambiguous/non-candidate entries (DILP5 insulin-like peptides, <code>UNK</code>-trace/<code>ZDC</code>-linear/steric-clash artifacts, and 2 apo <code>MES</code>-only PDBs) are quarantined for separate inspection, and <strong>16</strong> mispointed DKP targets were corrected from cofactors (<code>HEM</code>/<code>GTP</code>/<code>ANP</code>) to their actual DKP ligands. All <strong>205</strong> active reviewable candidates and <strong>8</strong> quarantined candidates (<strong>213 / 213</strong>, 100%) provide dedicated interactive 2D and 3D molecular views built directly from deposited coordinates (never inventing closed rings or missing atoms), kept strictly separate from the <strong>3,022</strong> confirmed atlas entries.</p>
 
         <h3>9. Open-Source Filter Code</h3>
-        <p>The complete parallel filter pipeline (<code>build_ccd_index.py</code>, <code>cp_filter.py</code>, <code>run_shard.py</code>, <code>merge_and_group.py</code>) is available at <a href="https://github.com/wdzwjc/pdb-cyclic-peptides/tree/main/filter_code" target="_blank" rel="noopener">github.com/wdzwjc/pdb-cyclic-peptides/tree/main/filter_code</a>.</p>
+        <p>The complete parallel filter pipeline (<code>build_ccd_index.py</code>, <code>cp_filter.py</code>, <code>run_shard.py</code>, <code>merge_and_group.py</code>, <code>reconcile_candidates_2d3d.py</code>, <code>test_candidate_reconciliation.py</code>) is available at <a href="https://github.com/wdzwjc/pdb-cyclic-peptides/tree/main/filter_code" target="_blank" rel="noopener">github.com/wdzwjc/pdb-cyclic-peptides/tree/main/filter_code</a>.</p>
         <div id="method-summary-box" class="summary-json-box"></div>
       </div>
     </div>
   </div>
 
-  <script src="app.js?v=20261206-2345"></script>
+  <script src="app.js?v=20261207-1100"></script>
 </body>
 </html>

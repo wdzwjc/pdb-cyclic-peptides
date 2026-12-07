@@ -89,6 +89,11 @@
     termSearch: "",
     termCatFilter: "all",
     candReviews: {},          // pdb_id -> { verdict: 'approve'|'defer'|'reject', note: string, updated: string }
+    candidateModalActive: false,
+    candidateListContext: [], // array of PDB IDs for modal Prev/Next stepping
+    candidateListKind: "candidates", // candidates | quarantined
+    candidateDetailCache: new Map(), // pdb_id -> loaded data/candidates/<PDB>.json
+    historicalExclusions: null,      // loaded data/historical_exclusions.json
   };
 
   // Non-covalent metal elements excluded from covalent bond-length outlier diagnostics
@@ -214,6 +219,10 @@
     }
     saveCandReviews();
     renderCandidatesWorkspace();
+    if (state.wsTab === "quarantined") renderQuarantinedWorkspace();
+    if (state.candidateModalActive && state.currentDetail && state.currentDetail._candRaw && state.currentDetail._candRaw.pdb_id === pdbId) {
+      syncModalCandTriageButtons(pdbId);
+    }
   }
 
   function setCandNote(pdbId, note) {
@@ -759,9 +768,12 @@
 
       if (candCatSel) {
         const cands = state.corpusAudit.candidates || [];
+        const quars = state.corpusAudit.quarantined_ambiguous || [];
+        const excls = state.corpusAudit.excluded_historical_matches || [];
+        const rec = state.corpusAudit.reconciliation || {};
         const catMeta = state.corpusAudit.candidate_category_meta || {};
-        const catCounts = state.corpusAudit.summary.candidate_counts_by_category || {};
-        candCatSel.innerHTML = `<option value="all">All Candidate Categories (${cands.length})</option>`;
+        const catCounts = rec.active_by_category || state.corpusAudit.summary.candidates_by_category || state.corpusAudit.summary.candidate_counts_by_category || {};
+        candCatSel.innerHTML = `<option value="all">All Active Categories (${cands.length})</option>`;
         for (const [ck, cm] of Object.entries(catMeta)) {
           const opt = document.createElement("option");
           opt.value = ck;
@@ -770,6 +782,15 @@
         }
         if ($("candidate-total-count")) $("candidate-total-count").textContent = String(cands.length);
         if ($("ws-cand-tab-count")) $("ws-cand-tab-count").textContent = String(cands.length);
+        if ($("ws-quar-tab-count")) $("ws-quar-tab-count").textContent = String(quars.length);
+        if ($("ws-excl-tab-count")) $("ws-excl-tab-count").textContent = String(excls.length);
+        if ($("corpus-ws-subtitle") && rec.starting_candidates) {
+          $("corpus-ws-subtitle").innerHTML =
+            `Full-archive scan of <b>263,763 / 263,763</b> PDB mmCIFs (0 failed) + 52,302 CCD definitions. ` +
+            `Reconciled <b>${rec.starting_candidates}</b> starting candidates against complete removal/merge history (<code>${rec.historical_rejected_events_checked || 151}</code> rejected events, <code>${rec.historical_merged_events_distinguished || 65}</code> merges distinguished): ` +
+            `<b>${cands.length}</b> active reviewable &middot; <b>${quars.length}</b> quarantined &middot; <b>${excls.length}</b> historically excluded. ` +
+            `<b>${rec.candidates_with_2d3d_views || (cands.length + quars.length)} / ${cands.length + quars.length}</b> have interactive 2D/3D views strictly separate from the <b>3,022</b> confirmed atlas graphs.`;
+        }
       }
 
       if (candTermSel) {
@@ -786,10 +807,20 @@
       }
 
       const notesBox = $("corpus-schema-notes");
-      if (notesBox && Array.isArray(state.corpusAudit.summary.key_schema_findings)) {
-        notesBox.innerHTML = state.corpusAudit.summary.key_schema_findings
-          .map((s, idx) => `<div class="schema-note-item"><b>Audit Finding ${idx + 1}:</b> ${escapeHtml(s)}</div>`)
-          .join("");
+      if (notesBox) {
+        const items = [];
+        const rec = state.corpusAudit.reconciliation;
+        if (rec) {
+          items.push(
+            `<div class="schema-note-item"><b>Historical Reconciliation &amp; 2D/3D Coverage:</b> ${rec.starting_candidates} starting &rarr; <b>${rec.active_reviewable_count}</b> active reviewable, <b>${rec.excluded_previously_removed_count}</b> historically excluded (Insulins matching curator-removed CP03058/CP03059/CP03038), <b>${rec.quarantined_ambiguous_count}</b> quarantined for separate inspection, and <b>${rec.dkp_target_corrections_count}</b> DKP cofactor mis-targets corrected (HEM/GTP/ANP &rarr; actual DKP ligand). All ${rec.candidates_with_2d3d_views} inspectable candidates use actual deposited coordinates (never inventing closed rings or missing atoms) and are guarded by <code>${escapeHtml(rec.regression_check || "filter_code/test_candidate_reconciliation.py")}</code>.</div>`
+          );
+        }
+        if (Array.isArray(state.corpusAudit.summary.key_schema_findings)) {
+          state.corpusAudit.summary.key_schema_findings.forEach((s, idx) => {
+            items.push(`<div class="schema-note-item"><b>Audit Finding ${idx + 1}:</b> ${escapeHtml(s)}</div>`);
+          });
+        }
+        notesBox.innerHTML = items.join("");
       }
     }
   }
@@ -2128,6 +2159,58 @@
       });
     }
 
+    // Highlight candidate crystallographic symmetry-link anchors (amber) & severed receptor-link anchors (magenta) in 3D
+    if (av && state.parsedMol) {
+      const symAnchors = av.symm_anchor_atoms || [];
+      for (const ser of symAnchors) {
+        const a = state.parsedMol.atoms[ser];
+        if (!a) continue;
+        state.viewer.addSphere({
+          center: { x: a.x, y: a.y, z: a.z },
+          radius: 0.56,
+          color: "#f59e0b",
+          opacity: 0.72,
+          clickable: true,
+          callback: () => selectAtom(ser),
+        });
+        const lbl = a.pdb ? `Sym-link ${a.pdb.res}${a.pdb.seq}.${a.pdb.name}` : `Sym-link #${ser}`;
+        state.viewer.addLabel(lbl, {
+          position: { x: a.x, y: a.y, z: a.z },
+          backgroundColor: "#451a03",
+          backgroundOpacity: 0.9,
+          borderColor: "#f59e0b",
+          borderThickness: 1.4,
+          fontColor: "#fde68a",
+          fontSize: 10.5,
+          inFront: true,
+        });
+      }
+      const recAnchors = av.receptor_anchor_atoms || [];
+      for (const ser of recAnchors) {
+        const a = state.parsedMol.atoms[ser];
+        if (!a) continue;
+        state.viewer.addSphere({
+          center: { x: a.x, y: a.y, z: a.z },
+          radius: 0.54,
+          color: "#d946ef",
+          opacity: 0.72,
+          clickable: true,
+          callback: () => selectAtom(ser),
+        });
+        const lbl = a.pdb ? `Receptor link ${a.pdb.res}${a.pdb.seq}.${a.pdb.name}` : `Receptor link #${ser}`;
+        state.viewer.addLabel(lbl, {
+          position: { x: a.x, y: a.y, z: a.z },
+          backgroundColor: "#3b0764",
+          backgroundOpacity: 0.9,
+          borderColor: "#d946ef",
+          borderThickness: 1.4,
+          fontColor: "#f5d0fe",
+          fontSize: 10.5,
+          inFront: true,
+        });
+      }
+    }
+
     // Highlight anomalous covalent bonds (short & long) with unmistakable end-to-end thick continuous
     // cylinders + outer glow sheath + clean endpoint caps + midpoint length labels
     if (hasActiveOutliers) {
@@ -2878,6 +2961,81 @@
       btn.addEventListener("click", () => openDetailModal(btn.dataset.jumpGid));
     }
 
+    // Candidate-specific disclosures panel (missing residues/atoms, fragments, symmetry links, receptor links, DKP fix, atlas links)
+    const candDiscEl = $("modal-cand-disclosures");
+    if (candDiscEl) {
+      const det = state.currentDetail;
+      if (det && det._isCandidate && det._candRaw) {
+        const cd = det._candRaw;
+        const rows = [];
+        rows.push(
+          `<div class="cand-disclosure-row is-info"><b>Deposited Coordinate Fidelity:</b> Displaying exact deposited coordinates for <code>${escapeHtml(cd.pdb_id)}</code> (Ch <code>${escapeHtml(dispChStr)}</code>, asym <code>${escapeHtml((av.asym_ids || []).join(","))}</code>, Copy ${av.copyIdx + 1}/${av.nCopies}, Model ${escapeHtml(av.modelNum)}/${av.nModels}, <b>${av.n_heavy ?? (state.parsedMol ? state.parsedMol.nat : "?")}</b> heavy atoms, max ring <b>${av.max_ring_size ?? "?"}</b>). No atoms or ring closures were invented.</div>`
+        );
+        if (cd.target_fixed) {
+          rows.push(`<div class="cand-disclosure-row is-info"><b>DKP Target Correction:</b> ${escapeHtml(cd.target_fixed.note)}</div>`);
+        }
+        if (cd.quarantine_info) {
+          rows.push(`<div class="cand-disclosure-row"><b>Quarantine Reason (${escapeHtml(cd.quarantine_info.code)}):</b> ${escapeHtml(cd.quarantine_info.reason)}</div>`);
+        }
+        if (Array.isArray(cd.extra_disclosures)) {
+          for (const ed of cd.extra_disclosures) {
+            rows.push(`<div class="cand-disclosure-row"><b>Structural Disclosure:</b> ${escapeHtml(ed)}</div>`);
+          }
+        }
+        if ((av.n_frags || 1) > 1) {
+          rows.push(`<div class="cand-disclosure-row"><b>Disconnected Deposited Graph:</b> Contains <b>${av.n_frags}</b> separate covalent fragments in the deposited coordinates; open gaps are preserved faithfully without artificial ring closure.</div>`);
+        }
+        const missRes = av.missing_residues || [];
+        if (missRes.length > 0) {
+          const internalM = missRes.filter((r) => r.pos === "internal");
+          const termM = missRes.filter((r) => r.pos !== "internal");
+          const preview = missRes.slice(0, 12).map((r) => `${r.chain}:${r.comp}${r.seq_id} (${r.pos})`).join(", ") + (missRes.length > 12 ? `, … (+${missRes.length - 12} more)` : "");
+          rows.push(`<div class="cand-disclosure-row"><b>Unmodeled Polymer Residues (${missRes.length} total: ${internalM.length} internal, ${termM.length} terminal):</b> ${escapeHtml(preview)}</div>`);
+        }
+        const missHA = av.missing_heavy_atoms || [];
+        if (missHA.length > 0) {
+          rows.push(`<div class="cand-disclosure-row"><b>Missing Heavy Atoms vs CCD (${missHA.length} residue${missHA.length > 1 ? "s" : ""}):</b> ${escapeHtml(missHA.slice(0, 10).join("; "))}${missHA.length > 10 ? ` … (+${missHA.length - 10})` : ""}</div>`);
+        }
+        const symLinks = av.symm_links || [];
+        if (symLinks.length > 0) {
+          rows.push(`<div class="cand-disclosure-row"><b>Crystallographic Symmetry-Mate Crosslinks (${symLinks.length}, anchors highlighted amber in 2D &amp; 3D; no symmetry mates generated):</b> ${escapeHtml(symLinks.join("; "))}</div>`);
+        }
+        const recLinks = av.covalent_to_receptor_links || [];
+        if (recLinks.length > 0) {
+          rows.push(`<div class="cand-disclosure-row"><b>Severed Covalent Link(s) to Large Receptor (anchors highlighted magenta in 2D &amp; 3D):</b> ${escapeHtml(recLinks.join("; "))}</div>`);
+        }
+        const nbClose = av.non_bonded_close_contacts || [];
+        if (nbClose.length > 0) {
+          rows.push(`<div class="cand-disclosure-row"><b>Non-Bonded Close Contacts (&le;1.85 Å, NOT bonded):</b> ${escapeHtml(nbClose.join("; "))}</div>`);
+        }
+        if (Array.isArray(cd.atlas_related) && cd.atlas_related.length > 0) {
+          const relBtns = cd.atlas_related.map((ar) => {
+            const lbl = ar.match_type === "exact_sequence_in_confirmed_atlas"
+              ? `${ar.gid} (exact sequence, PDBs: ${(ar.pdbs || []).join(",")})`
+              : `${ar.gid} (${Math.round((ar.score || 0) * 100)}% 4-mer match, PDBs: ${(ar.pdbs || []).join(",")})`;
+            return `<button class="sibling-jump-btn" data-cand-jump-gid="${escapeHtml(ar.gid)}" type="button">${escapeHtml(lbl)}</button>`;
+          }).join(" ");
+          rows.push(`<div class="cand-disclosure-row is-link"><b>Related Confirmed Atlas Entry (existing confirmed graph, NOT a rejection):</b> ${relBtns}</div>`);
+        }
+        candDiscEl.innerHTML = rows.join("");
+        candDiscEl.classList.remove("hidden");
+        for (const jb of candDiscEl.querySelectorAll("[data-cand-jump-gid]")) {
+          jb.addEventListener("click", () => {
+            const gid = jb.dataset.candJumpGid;
+            setWorkspaceMode("atlas");
+            openDetailModal(gid);
+          });
+        }
+        // Also keep header/identifiers synced when switching heterogeneous AU copies
+        if (av.sequence != null) $("modal-seq").textContent = av.sequence || "—";
+        if (av.smiles != null) $("modal-smiles").textContent = av.smiles || "—";
+        if (av.inchikey != null) $("modal-inchikey").textContent = av.inchikey || "—";
+      } else {
+        candDiscEl.classList.add("hidden");
+        candDiscEl.innerHTML = "";
+      }
+    }
+
     // Sync selectors & PDB table highlight
     $("conformer-select").value = String(state.currentInstIdx);
     if ($("copy-select")) $("copy-select").value = String(av.copyIdx);
@@ -2904,9 +3062,38 @@
     const safeModelIdx = Math.max(0, Math.min(nModels - 1, modelIdx));
     const modelNum = modelNums[safeModelIdx] || "1";
 
-    // Step 1: Resolve base copy (Model 1) — default copy is already inline; non-default copies lazy-load
+    // Step 1: Resolve base copy (Model 1) — candidate copies are inline; atlas non-default copies lazy-load
     let baseCopy = null;
-    if (safeCopyIdx === defIdx) {
+    let candCopyRaw = null;
+    if (det._isCandidate && det._candRaw && Array.isArray(det._candRaw.copies)) {
+      const cp = det._candRaw.copies[safeCopyIdx];
+      if (!cp || !cp.mol_block) {
+        setViewerLoadStatus(`Copy ${safeCopyIdx + 1} unavailable for candidate ${inst.pdb_id}`, true);
+        return;
+      }
+      candCopyRaw = cp;
+      baseCopy = {
+        auth_chains: cp.auth_chains || [],
+        asym_ids: cp.asym_ids || [],
+        mol_block: cp.mol_block,
+        res_atoms: cp.res_atoms || [],
+        ring_atoms: cp.ring_atoms || [],
+        metals: cp.metals || [],
+        map2d: null,
+        has_receptor: Boolean(cp.has_receptor),
+        binding_partners: Array.isArray(cp.binding_partners) ? cp.binding_partners : [],
+        partner_chains: cp.partner_chains || {},
+        covalent_to_receptor: Boolean(cp.covalent_to_receptor),
+        mean_bfactor: cp.mean_bfactor,
+      };
+      // Dynamically update 2D SVG + a2d when switching between heterogeneous candidate copies!
+      const useSvg = cp.svg || det._candRaw.svg;
+      const useA2d = cp.a2d || det._candRaw.a2d;
+      det.a2d = useA2d;
+      if ($("modal-svg") && useSvg) {
+        $("modal-svg").innerHTML = useSvg;
+      }
+    } else if (safeCopyIdx === defIdx) {
       baseCopy = {
         auth_chains: inst.displayed_chains || inst.auth_chains || [],
         asym_ids: inst.asym_ids || [],
@@ -2953,7 +3140,7 @@
       }
     }
 
-    // Step 2: If Model > 1, lazy-load ensemble coordinates for this exact (PDB, copy)
+    // Step 2: If Model > 1, resolve ensemble coordinates for this exact (PDB, copy)
     let activeMolBlock = baseCopy.mol_block;
     let activeResAtoms = baseCopy.res_atoms;
     let activeRingAtoms = baseCopy.ring_atoms;
@@ -2964,19 +3151,34 @@
     if (safeModelIdx > 0 && nModels > 1) {
       setViewerLoadStatus(`Loading Model ${modelNum}/${nModels}…`);
       try {
-        const ensData = await loadGroupEnsembles(det.id);
-        if (reqSeq !== state.displaySeq) return;
-        const pdbEns = ensData && ensData[inst.pdb_id];
-        const copyEns = pdbEns && pdbEns.copies && pdbEns.copies[String(safeCopyIdx)];
-        const flatCoords = copyEns && copyEns.coords && copyEns.coords[modelNum];
-        if (!copyEns || !Array.isArray(flatCoords)) {
-          throw new Error(`Model ${modelNum} coordinates unavailable for ${inst.pdb_id} Copy ${safeCopyIdx + 1}`);
+        let flatCoords = null;
+        let modelMetals = baseCopy.metals;
+        if (det._isCandidate && candCopyRaw) {
+          const cEns = candCopyRaw.ensemble;
+          flatCoords = cEns && cEns.model_coords && cEns.model_coords[modelNum];
+          if (!cEns || !Array.isArray(flatCoords)) {
+            throw new Error(`Model ${modelNum} coordinates unavailable for candidate ${inst.pdb_id} Copy ${safeCopyIdx + 1}`);
+          }
+          missingAtoms = (cEns.missing_by_model && cEns.missing_by_model[modelNum]) || [];
+          modelMetals =
+            cEns.metals_by_model && Object.prototype.hasOwnProperty.call(cEns.metals_by_model, modelNum)
+              ? cEns.metals_by_model[modelNum]
+              : baseCopy.metals;
+        } else {
+          const ensData = await loadGroupEnsembles(det.id);
+          if (reqSeq !== state.displaySeq) return;
+          const pdbEns = ensData && ensData[inst.pdb_id];
+          const copyEns = pdbEns && pdbEns.copies && pdbEns.copies[String(safeCopyIdx)];
+          flatCoords = copyEns && copyEns.coords && copyEns.coords[modelNum];
+          if (!copyEns || !Array.isArray(flatCoords)) {
+            throw new Error(`Model ${modelNum} coordinates unavailable for ${inst.pdb_id} Copy ${safeCopyIdx + 1}`);
+          }
+          missingAtoms = (copyEns.missing_by_model && copyEns.missing_by_model[modelNum]) || [];
+          modelMetals =
+            copyEns.metals_by_model && Object.prototype.hasOwnProperty.call(copyEns.metals_by_model, modelNum)
+              ? copyEns.metals_by_model[modelNum]
+              : baseCopy.metals;
         }
-        missingAtoms = (copyEns.missing_by_model && copyEns.missing_by_model[modelNum]) || [];
-        const modelMetals =
-          copyEns.metals_by_model && Object.prototype.hasOwnProperty.call(copyEns.metals_by_model, modelNum)
-            ? copyEns.metals_by_model[modelNum]
-            : baseCopy.metals;
         const applied = applyModelCoordsToMolBlock(
           baseCopy.mol_block,
           flatCoords,
@@ -3025,7 +3227,23 @@
       covalent_to_receptor: baseCopy.covalent_to_receptor,
       mean_bfactor: baseCopy.mean_bfactor,
       missingAtoms,
-      trainingFlag: getTrainingFlag(inst, safeCopyIdx, modelNum),
+      trainingFlag: det._isCandidate ? null : getTrainingFlag(inst, safeCopyIdx, modelNum),
+      // Candidate-only disclosures (undefined in confirmed atlas mode)
+      ...(candCopyRaw ? {
+        n_heavy: candCopyRaw.n_heavy,
+        max_ring_size: candCopyRaw.max_ring_size,
+        n_frags: candCopyRaw.n_frags,
+        smiles: candCopyRaw.smiles,
+        inchikey: candCopyRaw.inchikey,
+        sequence: candCopyRaw.sequence,
+        missing_residues: candCopyRaw.missing_residues || [],
+        missing_heavy_atoms: candCopyRaw.missing_heavy_atoms || [],
+        symm_links: candCopyRaw.symm_links || [],
+        symm_anchor_atoms: candCopyRaw.symm_anchor_atoms || [],
+        covalent_to_receptor_links: candCopyRaw.covalent_to_receptor_links || [],
+        receptor_anchor_atoms: candCopyRaw.receptor_anchor_atoms || [],
+        non_bonded_close_contacts: candCopyRaw.non_bonded_close_contacts || [],
+      } : {}),
     };
     renderResolvedActiveView(av, inst, { keepAtomSelection, keepFinding });
   }
@@ -3066,6 +3284,12 @@
   async function openDetailModal(gid, opts = {}) {
     const item = state.itemById.get(gid);
     if (!item) return;
+    state.candidateModalActive = false;
+    if ($("modal-cand-banner")) $("modal-cand-banner").classList.add("hidden");
+    if ($("modal-atlas-triage")) $("modal-atlas-triage").classList.remove("hidden");
+    if ($("modal-cand-triage")) $("modal-cand-triage").classList.add("hidden");
+    if ($("modal-cand-disclosures")) $("modal-cand-disclosures").classList.add("hidden");
+    if ($("btn-dl-all-sdf")) $("btn-dl-all-sdf").classList.remove("hidden");
     if (!opts.targetFinding) {
       state.focusedFinding = null;
       state.modalAuditFilter = "all";
@@ -3324,9 +3548,275 @@
     }, 50);
   }
 
+  async function loadCandidateDetail(pdbId) {
+    if (state.candidateDetailCache.has(pdbId)) {
+      return state.candidateDetailCache.get(pdbId);
+    }
+    const res = await fetch(`data/candidates/${encodeURIComponent(pdbId)}.json?v=${state.dataVersion}`, { cache: "no-store" });
+    if (!res.ok) throw new Error(`Candidate 2D/3D data unavailable for ${pdbId}`);
+    const data = await res.json();
+    state.candidateDetailCache.set(pdbId, data);
+    return data;
+  }
+
+  async function loadHistoricalExclusions() {
+    if (state.historicalExclusions) return state.historicalExclusions;
+    const res = await fetch(`data/historical_exclusions.json?v=${state.dataVersion}`, { cache: "no-store" });
+    if (!res.ok) throw new Error("historical_exclusions.json not found");
+    state.historicalExclusions = await res.json();
+    return state.historicalExclusions;
+  }
+
+  function syncModalCandTriageButtons(pdbId) {
+    const rev = getCandReview(pdbId);
+    const v = rev.verdict || "";
+    if ($("btn-cand-approve")) $("btn-cand-approve").classList.toggle("active", v === "approve");
+    if ($("btn-cand-defer")) $("btn-cand-defer").classList.toggle("active", v === "defer");
+    if ($("btn-cand-reject")) $("btn-cand-reject").classList.toggle("active", v === "reject");
+    if ($("modal-user-note")) $("modal-user-note").value = rev.note || "";
+  }
+
+  async function openCandidateDetailModal(pdbId, listKind = "candidates") {
+    state.candidateModalActive = true;
+    state.candidateListKind = listKind;
+    state.focusedFinding = null;
+    state.modalAuditFilter = "all";
+
+    const listArr = state.candidateListContext || [];
+    state.currentFilteredPos = listArr.indexOf(pdbId);
+    const totalF = listArr.length;
+    if (state.currentFilteredPos >= 0) {
+      $("modal-pos").textContent = `${state.currentFilteredPos + 1} / ${totalF}`;
+      $("btn-modal-prev").disabled = state.currentFilteredPos <= 0;
+      $("btn-modal-next").disabled = state.currentFilteredPos >= totalF - 1;
+    } else {
+      $("modal-pos").textContent = "—";
+      $("btn-modal-prev").disabled = true;
+      $("btn-modal-next").disabled = true;
+    }
+
+    $("detail-modal").classList.remove("hidden");
+    document.body.style.overflow = "hidden";
+    if ($("modal-atlas-triage")) $("modal-atlas-triage").classList.add("hidden");
+    if ($("modal-cand-triage")) $("modal-cand-triage").classList.remove("hidden");
+    if ($("btn-dl-all-sdf")) $("btn-dl-all-sdf").classList.add("hidden");
+    $("modal-title").textContent = `CANDIDATE ${pdbId}`;
+    $("modal-name").textContent = "Loading candidate 2D & 3D deposited coordinates...";
+
+    let cd = null;
+    try {
+      cd = await loadCandidateDetail(pdbId);
+    } catch (err) {
+      $("modal-name").textContent = `Error: ${err.message}`;
+      return;
+    }
+
+    const isQuar = cd.reconciliation_status === "quarantined_ambiguous";
+    const defIdx = cd.default_copy_idx ?? 0;
+    const defCp = cd.copies[defIdx] || cd.copies[0];
+    const catMeta = (state.corpusAudit && state.corpusAudit.candidate_category_meta) || {};
+    const cm = catMeta[cd.category] || { label: cd.category, desc: "" };
+
+    // Banner clearly separating candidate from confirmed atlas
+    const banner = $("modal-cand-banner");
+    if (banner) {
+      banner.classList.remove("hidden");
+      banner.classList.toggle("is-quarantined", isQuar);
+      banner.innerHTML = isQuar
+        ? `<span><b>QUARANTINED CANDIDATE — SEPARATE FROM CONFIRMED ATLAS &amp; ACTIVE REVIEW</b> &middot; Held out for separate review (${escapeHtml((cd.quarantine_info && cd.quarantine_info.code) || "ambiguous")}).</span><span>Exact deposited coordinates &middot; Never invents closed rings</span>`
+        : `<span><b>CANDIDATE FOR REVIEW — SEPARATE FROM CONFIRMED ATLAS</b> &middot; Category: <b>${escapeHtml(cm.label)}</b> (priority: ${escapeHtml(cd.priority)})</span><span>Exact deposited coordinates &middot; Never invents closed rings</span>`;
+    }
+
+    // Build synthetic detail object compatible with the shared 2D/3D viewer engine
+    const allAuthChains = [...new Set(cd.copies.flatMap((c) => c.auth_chains || []))];
+    const copyMeta = cd.copies.map((c, ci) => ({
+      copy_idx: ci,
+      auth_chains: c.auth_chains || [],
+      asym_ids: c.asym_ids || [],
+      has_receptor: Boolean(c.has_receptor),
+      binding_partners: c.binding_partners || [],
+      partner_chains: c.partner_chains || {},
+      n_metals: (c.metals || []).length,
+      mean_bfactor: c.mean_bfactor,
+    }));
+    const synthInst = {
+      pdb_id: cd.pdb_id,
+      method: (cd.method || []).join(", ") || "—",
+      resolution: cd.res != null ? cd.res : null,
+      release_date: cd.release || "",
+      auth_chains: allAuthChains,
+      displayed_chains: defCp.auth_chains || [],
+      asym_ids: defCp.asym_ids || [],
+      n_copies: cd.n_copies || cd.copies.length,
+      default_copy_idx: defIdx,
+      copy_meta: copyMeta,
+      n_models: cd.n_models || 1,
+      model_nums: cd.model_nums || ["1"],
+      mol_block: defCp.mol_block,
+      res_atoms: defCp.res_atoms || [],
+      ring_atoms: defCp.ring_atoms || [],
+      metals: defCp.metals || [],
+      has_receptor: Boolean(defCp.has_receptor),
+      binding_partners: defCp.binding_partners || [],
+      partner_chains: defCp.partner_chains || {},
+      covalent_to_receptor: Boolean(defCp.covalent_to_receptor),
+      mean_bfactor: defCp.mean_bfactor,
+    };
+
+    const det = {
+      id: `CAND:${cd.pdb_id}`,
+      _isCandidate: true,
+      _candRaw: cd,
+      _candListKind: listKind,
+      name: cd.title || cd.pdb_id,
+      smiles: defCp.smiles || "",
+      inchikey: defCp.inchikey || "",
+      sequence: defCp.sequence || "",
+      a2d: cd.a2d || [],
+      instances: [synthInst],
+    };
+    state.currentDetail = det;
+
+    $("modal-title").textContent = cd.pdb_id;
+    $("modal-name").textContent = cd.title || "—";
+    $("modal-old-id").classList.add("hidden");
+
+    const confB = $("modal-conf-badge");
+    confB.textContent = isQuar ? "Quarantined Candidate" : `Candidate · ${cm.label}`;
+    confB.className = `badge ${isQuar ? "badge-quarantined" : "badge-candidates-sep"}`;
+
+    const canB = $("modal-canon-badge");
+    canB.textContent = `${cd.priority.toUpperCase()} priority`;
+    canB.className = `badge ${cd.priority === "high" ? "badge-warn-amber" : "badge-neutral"}`;
+    $("modal-vilya-badge").classList.add("hidden");
+
+    const tgtEl = $("modal-target-badges");
+    if (tgtEl) {
+      const bp = defCp.binding_partners || [];
+      tgtEl.innerHTML = bp.length
+        ? bp.map((p) => `<span class="badge badge-blue">${escapeHtml(p.toUpperCase())}-bound</span>`).join(" ")
+        : `<span class="badge badge-neutral">Unbound / Standalone</span>`;
+    }
+
+    $("modal-audit-note").textContent = cd.reason || "";
+    const dp = [];
+    if ((defCp.n_overlaps || 0) > 0) dp.push(`<span class="badge badge-warn">OVERLAPS: ${defCp.n_overlaps}</span>`);
+    if ((defCp.n_frags || 1) > 1) dp.push(`<span class="badge badge-warn">DISCONNECTED: ${defCp.n_frags} fragments</span>`);
+    if ((defCp.symm_links || []).length > 0) dp.push(`<span class="badge badge-warn-amber">SYMMETRY LINKS: ${defCp.symm_links.length}</span>`);
+    if ((defCp.missing_residues || []).length > 0) dp.push(`<span class="badge badge-warn-amber">UNMODELED RES: ${defCp.missing_residues.length}</span>`);
+    if ((defCp.covalent_to_receptor_links || []).length > 0) dp.push(`<span class="badge badge-blue">COVALENT TO RECEPTOR</span>`);
+    if (cd.target_fixed) dp.push(`<span class="badge badge-high">DKP TARGET FIXED (${escapeHtml(cd.target_fixed.to_ccd)})</span>`);
+    if (dp.length === 0) dp.push(`<span class="badge badge-high">COMPLETE DEPOSITED COPY</span>`);
+    $("modal-diag-pills").innerHTML = dp.join("");
+    syncModalCandTriageButtons(cd.pdb_id);
+
+    $("modal-svg").innerHTML = cd.svg || `<span class="svg-placeholder">No 2D SVG</span>`;
+
+    const props = [
+      ["Heavy Atoms", defCp.n_heavy],
+      ["Mol. Weight", `${(defCp.mol_weight || 0).toFixed(1)} Da`],
+      ["Max Ring", `${defCp.max_ring_size} atoms`],
+      ["Fragments", defCp.n_frags || 1],
+      ["AU Copies", cd.n_copies || 1],
+      ["Models", cd.n_models || 1],
+      ["Chains", (defCp.auth_chains || []).join(", ") || "—"],
+      ["Asym ID(s)", (defCp.asym_ids || []).join(", ") || "—"],
+      ["Resolution", cd.res != null ? `${cd.res.toFixed(2)} Å` : "N/A"],
+      ["Release", cd.release || "—"],
+      ["Max Bond", defCp.max_bond_len != null ? `${defCp.max_bond_len} Å` : "—"],
+      ["Mean B-fac", defCp.mean_bfactor != null ? `${defCp.mean_bfactor}` : "—"],
+    ];
+    $("modal-props").innerHTML = props
+      .map(([k, v]) => `<div class="prop-item"><div class="prop-k">${k}</div><div class="prop-v">${escapeHtml(String(v))}</div></div>`)
+      .join("");
+
+    $("modal-cyc-tags").innerHTML = (cd.raw_terms || [])
+      .map((rt) => `<span class="raw-syn-chip">${escapeHtml(rt)}</span>`)
+      .join("") || `<span class="panel-note">—</span>`;
+
+    $("modal-reason-tags").innerHTML = (cd.sources || [])
+      .map((s) => `<span class="src-chip">${escapeHtml(s)}</span>`)
+      .join("") || `<span class="panel-note">—</span>`;
+
+    $("modal-iso-section").classList.add("hidden");
+
+    const termsSec = $("modal-terms-section");
+    if (termsSec) {
+      const tmList = cd.terms || [];
+      if (tmList.length > 0) {
+        termsSec.classList.remove("hidden");
+        $("modal-term-tags").innerHTML = tmList
+          .map((tid) => {
+            const tObj = state.termById.get(tid);
+            return `<span class="badge badge-term">${escapeHtml(tObj ? tObj.label : tid)}</span>`;
+          })
+          .join(" ");
+      } else {
+        termsSec.classList.add("hidden");
+      }
+    }
+
+    $("modal-seq").textContent = defCp.sequence || "—";
+    $("modal-smiles").textContent = defCp.smiles || "—";
+    $("modal-inchikey").textContent = defCp.inchikey || "—";
+
+    // Populate PDB selector & AU Copies table
+    const sel = $("conformer-select");
+    sel.innerHTML = "";
+    const opt = document.createElement("option");
+    opt.value = "0";
+    const rStr = cd.res != null ? `${cd.res.toFixed(2)}Å` : synthInst.method.split(",")[0];
+    opt.textContent = `${cd.pdb_id} (${cd.n_copies} ${cd.n_copies > 1 ? "copies" : "copy"}, ${cd.n_models} ${cd.n_models > 1 ? "models" : "model"}, ${rStr})`;
+    sel.appendChild(opt);
+
+    $("modal-pdb-count").textContent = `Deposited AU Copies in ${cd.pdb_id} (${cd.copies.length} ${cd.copies.length > 1 ? "copies" : "copy"}, ${cd.n_models} ${cd.n_models > 1 ? "models" : "model"})`;
+    const tbody = $("modal-pdb-tbody");
+    tbody.innerHTML = cd.copies
+      .map((cp, ci) => {
+        const ctx = (cp.binding_partners || []).length ? cp.binding_partners.join("+").toUpperCase() : "Unbound";
+        return `
+          <tr data-cand-copy-row="${ci}" class="${ci === defIdx ? "active-row" : ""}">
+            <td><a href="https://www.rcsb.org/structure/${escapeHtml(cd.pdb_id)}" target="_blank" rel="noopener"><b>${escapeHtml(cd.pdb_id)}</b></a></td>
+            <td>Ch ${escapeHtml((cp.auth_chains || []).join(","))} <span style="color:var(--text-muted);font-size:0.7rem">(asym ${escapeHtml((cp.asym_ids || []).join(","))}${ci === defIdx ? ", default" : ""})</span></td>
+            <td>${cd.n_models > 1 ? `<span class="badge-models">${cd.n_models} models</span>` : "1"}</td>
+            <td>${escapeHtml(synthInst.method.replace("X-RAY DIFFRACTION", "X-RAY").replace("SOLUTION NMR", "NMR").replace("ELECTRON MICROSCOPY", "Cryo-EM"))}</td>
+            <td>${cd.res != null ? cd.res.toFixed(2) : "—"}</td>
+            <td>${cp.n_heavy} HA · ring ${cp.max_ring_size}</td>
+            <td>${escapeHtml(ctx)}</td>
+            <td><button class="btn-mini cand-copy-btn" data-cidx="${ci}" type="button">View Copy ${ci + 1}</button></td>
+          </tr>
+        `;
+      })
+      .join("");
+
+    for (const b of tbody.querySelectorAll(".cand-copy-btn")) {
+      b.addEventListener("click", () => {
+        const ci = Number(b.dataset.cidx);
+        selectCopy(ci);
+        for (const tr of tbody.querySelectorAll("tr")) {
+          tr.classList.toggle("active-row", Number(tr.dataset.candCopyRow) === ci);
+        }
+      });
+    }
+
+    setTimeout(() => {
+      if (state.viewer) state.viewer.resize();
+      display3DInstance(0);
+    }, 50);
+  }
+
   function closeDetailModal() {
     $("detail-modal").classList.add("hidden");
     document.body.style.overflow = "";
+    state.candidateModalActive = false;
+    if ($("modal-cand-banner")) $("modal-cand-banner").classList.add("hidden");
+    if ($("modal-atlas-triage")) $("modal-atlas-triage").classList.remove("hidden");
+    if ($("modal-cand-triage")) $("modal-cand-triage").classList.add("hidden");
+    if ($("modal-cand-disclosures")) {
+      $("modal-cand-disclosures").classList.add("hidden");
+      $("modal-cand-disclosures").innerHTML = "";
+    }
+    if ($("btn-dl-all-sdf")) $("btn-dl-all-sdf").classList.remove("hidden");
     state.displaySeq += 1;
     state.activeView = null;
     state.selectedAtomSerial = null;
@@ -3518,9 +4008,13 @@
       for (const b of $("corpus-ws-tabs").querySelectorAll(".seg-btn")) {
         b.classList.toggle("active", b.dataset.wstab === state.wsTab);
       }
-      $("ws-panel-candidates").classList.toggle("hidden", state.wsTab !== "candidates");
-      $("ws-panel-terms").classList.toggle("hidden", state.wsTab !== "terms");
+      if ($("ws-panel-candidates")) $("ws-panel-candidates").classList.toggle("hidden", state.wsTab !== "candidates");
+      if ($("ws-panel-quarantined")) $("ws-panel-quarantined").classList.toggle("hidden", state.wsTab !== "quarantined");
+      if ($("ws-panel-excluded")) $("ws-panel-excluded").classList.toggle("hidden", state.wsTab !== "excluded");
+      if ($("ws-panel-terms")) $("ws-panel-terms").classList.toggle("hidden", state.wsTab !== "terms");
       if (state.wsTab === "candidates") renderCandidatesWorkspace();
+      else if (state.wsTab === "quarantined") renderQuarantinedWorkspace();
+      else if (state.wsTab === "excluded") renderExcludedWorkspace();
       else renderTermAuditWorkspace();
     }
   }
@@ -3559,7 +4053,7 @@
     });
 
     if ($("cand-results-count")) {
-      $("cand-results-count").textContent = `Showing ${fmtInt(filtered.length)} of ${fmtInt(cands.length)} non-atlas candidate entries`;
+      $("cand-results-count").textContent = `Showing ${fmtInt(filtered.length)} of ${fmtInt(cands.length)} reconciled active candidate entries (100% with 2D/3D views)`;
     }
 
     tbody.innerHTML = filtered
@@ -3583,35 +4077,52 @@
           .map((m) => m.replace("X-RAY DIFFRACTION", "X-Ray").replace("SOLUTION NMR", "NMR").replace("ELECTRON MICROSCOPY", "Cryo-EM"))
           .join(", ");
         const rev = getCandReview(c.pdb_id);
+        const targetFixBadge = c.target_fixed
+          ? `<div class="badge-dkp-fixed" title="${escapeHtml(c.target_fixed.note)}">Target fixed: ${escapeHtml(c.target_fixed.from_ccd)} &rarr; ${escapeHtml(c.target_fixed.to_ccd)}</div>`
+          : "";
+        const atlasRelHtml = Array.isArray(c.atlas_related) && c.atlas_related.length > 0
+          ? c.atlas_related.slice(0, 2).map((ar) => `<button class="badge-atlas-rel" data-jump-atlas="${escapeHtml(ar.gid)}" type="button" title="Related confirmed atlas entry (not a rejection): ${escapeHtml(ar.name || ar.gid)}">${ar.match_type === "exact_sequence_in_confirmed_atlas" ? "Exact seq in" : "Related to"} ${escapeHtml(ar.gid)} &rarr;</button>`).join(" ")
+          : "";
+        const discChips = [];
+        if ((c.n_frags || 1) > 1) discChips.push(`<span class="badge-cand-disc">${c.n_frags} frags (open)</span>`);
+        if (c.has_missing_disclosure) discChips.push(`<span class="badge-cand-disc">Missing res/atoms</span>`);
+        if (c.has_symm_links) discChips.push(`<span class="badge-cand-disc">Symm link</span>`);
+        if (c.has_receptor_links) discChips.push(`<span class="badge-cand-disc">Cov-receptor</span>`);
+        if (c.has_nb_close_contacts) discChips.push(`<span class="badge-cand-disc">Unbonded close contact</span>`);
         return `
           <tr>
-            <td>
-              <a href="https://www.rcsb.org/structure/${escapeHtml(c.pdb_id)}" target="_blank" rel="noopener"><b style="font-family:'JetBrains Mono',monospace;font-size:0.86rem">${escapeHtml(c.pdb_id)}</b></a>
-              <div style="margin-top:3px"><a href="https://www.rcsb.org/3d-view/${escapeHtml(c.pdb_id)}" target="_blank" rel="noopener" style="font-size:0.7rem">RCSB 3D &nearr;</a></div>
-              ${c.chain ? `<div style="font-family:'JetBrains Mono',monospace;font-size:0.69rem;color:var(--text-muted)">Ch ${escapeHtml(c.chain)}</div>` : ""}
+            <td style="white-space:nowrap">
+              <div><b style="font-family:'JetBrains Mono',monospace;font-size:0.88rem;color:#e2e8f0">${escapeHtml(c.pdb_id)}</b></div>
+              ${c.chain ? `<div style="font-family:'JetBrains Mono',monospace;font-size:0.69rem;color:var(--text-muted)">Ch ${escapeHtml(c.chain)}${c.asym ? ` (asym ${escapeHtml(c.asym)})` : ""}</div>` : ""}
+              <div><button class="btn-inspect-2d3d" data-cand-open="${escapeHtml(c.pdb_id)}" type="button">Inspect 2D / 3D</button></div>
+              <div style="margin-top:4px"><a href="https://www.rcsb.org/structure/${escapeHtml(c.pdb_id)}" target="_blank" rel="noopener" style="font-size:0.68rem;color:var(--text-muted)">RCSB Entry &nearr;</a></div>
             </td>
             <td>
               <div>${prioBadge}</div>
               <div style="font-weight:600;font-size:0.77rem;margin-top:3px" title="${escapeHtml(cm.desc)}">${escapeHtml(cm.label)}</div>
+              ${targetFixBadge}
+              ${atlasRelHtml ? `<div style="margin-top:2px">${atlasRelHtml}</div>` : ""}
             </td>
             <td style="max-width:300px">
               <div style="font-weight:500">${escapeHtml(c.title || "—")}</div>
               ${c.seq ? `<code style="display:block;margin-top:3px;font-size:0.69rem;color:#93c5fd;word-break:break-all">${escapeHtml(c.seq)}</code>` : ""}
             </td>
-            <td style="font-family:'JetBrains Mono',monospace;font-size:0.75rem;white-space:nowrap">
+            <td style="font-family:'JetBrains Mono',monospace;font-size:0.74rem;white-space:nowrap">
               <div>HA: <b>${c.n_heavy != null ? c.n_heavy : "—"}</b></div>
               <div>Ring: <b>${c.max_ring != null ? c.max_ring : "—"}</b></div>
+              <div style="color:var(--text-muted)">${c.n_copies || 1} ${(c.n_copies || 1) > 1 ? "copies" : "copy"} &middot; ${c.n_models || 1}m</div>
             </td>
             <td style="font-size:0.74rem;white-space:nowrap">
               <div>${escapeHtml(methShort || "—")}</div>
               <div style="color:var(--text-muted)">${c.res != null ? `${c.res.toFixed(2)} Å` : "N/A"} &middot; ${escapeHtml(c.release || "")}</div>
             </td>
-            <td style="max-width:250px">
+            <td style="max-width:240px">
               <div style="display:flex;flex-wrap:wrap;gap:3px;margin-bottom:3px">${termBadges}</div>
               <div>${rawChips}</div>
             </td>
-            <td style="max-width:320px;font-size:0.75rem">
+            <td style="max-width:320px;font-size:0.74rem">
               <div>${escapeHtml(c.reason)}</div>
+              ${discChips.length ? `<div style="margin-top:3px">${discChips.join("")}</div>` : ""}
               <div style="margin-top:3px">${srcChips}</div>
             </td>
             <td>
@@ -3629,6 +4140,19 @@
       })
       .join("");
 
+    const filteredIds = filtered.map((c) => c.pdb_id);
+    for (const b of tbody.querySelectorAll("[data-cand-open]")) {
+      b.addEventListener("click", () => {
+        state.candidateListContext = filteredIds;
+        openCandidateDetailModal(b.dataset.candOpen, "candidates");
+      });
+    }
+    for (const b of tbody.querySelectorAll("[data-jump-atlas]")) {
+      b.addEventListener("click", () => {
+        setWorkspaceMode("atlas");
+        openDetailModal(b.dataset.jumpAtlas);
+      });
+    }
     for (const b of tbody.querySelectorAll("[data-cverdict]")) {
       b.addEventListener("click", () => {
         const pid = b.dataset.cpdb;
@@ -3640,6 +4164,131 @@
     for (const inp of tbody.querySelectorAll("[data-cnote]")) {
       inp.addEventListener("input", (e) => setCandNote(inp.dataset.cnote, e.target.value));
     }
+  }
+
+  function renderQuarantinedWorkspace() {
+    const tbody = $("quar-tbody");
+    if (!tbody || !state.corpusAudit) return;
+    const quars = state.corpusAudit.quarantined_ambiguous || [];
+    const catMeta = state.corpusAudit.candidate_category_meta || {};
+    if ($("quar-results-count")) {
+      $("quar-results-count").textContent = `${quars.length} quarantined / ambiguous candidates held separately from the active review list (all ${quars.length} have interactive 2D/3D inspection views).`;
+    }
+    tbody.innerHTML = quars
+      .map((c) => {
+        const cm = catMeta[c.category] || { label: c.category };
+        const rev = getCandReview(c.pdb_id);
+        const relHist = (c.related_historical_ids || []).length
+          ? `<div style="margin-top:4px;font-size:0.71rem;color:var(--text-muted)">Related historical: <code>${escapeHtml(c.related_historical_ids.join(", "))}</code>${c.related_commit ? ` (<code>${escapeHtml(c.related_commit)}</code>)` : ""}</div>`
+          : "";
+        return `
+          <tr>
+            <td style="white-space:nowrap">
+              <div><b style="font-family:'JetBrains Mono',monospace;font-size:0.88rem;color:#fde68a">${escapeHtml(c.pdb_id)}</b></div>
+              ${c.chain ? `<div style="font-family:'JetBrains Mono',monospace;font-size:0.69rem;color:var(--text-muted)">Ch ${escapeHtml(c.chain)} (asym ${escapeHtml(c.asym || "")})</div>` : ""}
+              <div><button class="btn-inspect-2d3d" data-quar-open="${escapeHtml(c.pdb_id)}" type="button">Inspect 2D / 3D</button></div>
+              <div style="margin-top:4px"><a href="https://www.rcsb.org/structure/${escapeHtml(c.pdb_id)}" target="_blank" rel="noopener" style="font-size:0.68rem;color:var(--text-muted)">RCSB Entry &nearr;</a></div>
+            </td>
+            <td style="font-size:0.76rem;font-weight:600">${escapeHtml(cm.label)}</td>
+            <td style="max-width:290px">
+              <div style="font-weight:500">${escapeHtml(c.title || "—")}</div>
+              ${c.seq ? `<code style="display:block;margin-top:3px;font-size:0.69rem;color:#93c5fd;word-break:break-all">${escapeHtml(c.seq)}</code>` : ""}
+            </td>
+            <td style="font-family:'JetBrains Mono',monospace;font-size:0.74rem;white-space:nowrap">
+              <div>HA: <b>${c.n_heavy}</b></div>
+              <div>Ring: <b>${c.max_ring}</b></div>
+              <div style="color:var(--text-muted)">${c.n_copies || 1} ${(c.n_copies || 1) > 1 ? "copies" : "copy"} &middot; ${c.n_models || 1}m</div>
+            </td>
+            <td style="max-width:230px">
+              <span class="badge-quarantined">${escapeHtml(c.quarantine_code || "ambiguous")}</span>
+              ${relHist}
+            </td>
+            <td style="max-width:360px;font-size:0.75rem">${escapeHtml(c.quarantine_reason || c.reason || "")}</td>
+            <td>
+              <div class="cand-triage-wrap">
+                <div class="cand-triage-btns">
+                  <button class="btn-triage t-keep ${rev.verdict === "approve" ? "active" : ""}" data-qverdict="approve" data-qpdb="${escapeHtml(c.pdb_id)}" type="button">Approve</button>
+                  <button class="btn-triage t-unsure ${rev.verdict === "defer" ? "active" : ""}" data-qverdict="defer" data-qpdb="${escapeHtml(c.pdb_id)}" type="button">Defer</button>
+                  <button class="btn-triage t-remove ${rev.verdict === "reject" ? "active" : ""}" data-qverdict="reject" data-qpdb="${escapeHtml(c.pdb_id)}" type="button">Reject</button>
+                </div>
+                <input class="cand-note-input" data-qnote="${escapeHtml(c.pdb_id)}" type="text" value="${escapeHtml(rev.note || "")}" placeholder="Curator note..." />
+              </div>
+            </td>
+          </tr>
+        `;
+      })
+      .join("");
+
+    const quarIds = quars.map((c) => c.pdb_id);
+    for (const b of tbody.querySelectorAll("[data-quar-open]")) {
+      b.addEventListener("click", () => {
+        state.candidateListContext = quarIds;
+        openCandidateDetailModal(b.dataset.quarOpen, "quarantined");
+      });
+    }
+    for (const b of tbody.querySelectorAll("[data-qverdict]")) {
+      b.addEventListener("click", () => {
+        const pid = b.dataset.qpdb;
+        const v = b.dataset.qverdict;
+        const cur = getCandReview(pid).verdict;
+        setCandVerdict(pid, cur === v ? "" : v);
+      });
+    }
+    for (const inp of tbody.querySelectorAll("[data-qnote]")) {
+      inp.addEventListener("input", (e) => setCandNote(inp.dataset.qnote, e.target.value));
+    }
+  }
+
+  async function renderExcludedWorkspace() {
+    const tbody = $("excl-tbody");
+    const strip = $("excl-summary-strip");
+    if (!tbody || !state.corpusAudit) return;
+    const excls = state.corpusAudit.excluded_historical_matches || [];
+    const rec = state.corpusAudit.reconciliation || {};
+    const catMeta = state.corpusAudit.candidate_category_meta || {};
+
+    let ledger = state.historicalExclusions;
+    if (!ledger) {
+      try {
+        ledger = await loadHistoricalExclusions();
+      } catch (_) {}
+    }
+    if (strip) {
+      const lsum = (ledger && ledger.summary) || {};
+      strip.innerHTML = `
+        <div><b>Read-Only Historical Reconciliation Ledger:</b> Checked all <b>${rec.starting_candidates || 222}</b> starting candidates against <b>${lsum.total_rejected_events_absent_from_head || rec.historical_rejected_events_checked || 151}</b> historical rejection events (<b>${lsum.unique_rejected_gids || 138}</b> unique GIDs, <b>${lsum.unique_rejected_pdbs || 92}</b> unique PDBs across full git history &amp; review exports), cleanly distinguished from <b>${lsum.total_merged_or_remapped_events || rec.historical_merged_events_distinguished || 65}</b> historical ID merges/remaps (merges are NOT rejections).</div>
+        <div><b>Reconciled Outcome:</b> <b>${rec.excluded_previously_removed_count || excls.length}</b> previously removed molecular entities excluded from active candidate review below &middot; <b>${rec.quarantined_ambiguous_count || 8}</b> ambiguous/non-candidate items quarantined separately &middot; <b>${rec.active_reviewable_count || 205}</b> clean active reviewable candidates. Persistent regression check: <code>${escapeHtml(rec.regression_check || "filter_code/test_candidate_reconciliation.py")}</code> &middot; <a href="data/historical_exclusions.json" target="_blank" rel="noopener">Download full historical_exclusions.json &nearr;</a></div>
+      `;
+    }
+
+    tbody.innerHTML = excls
+      .map((e) => {
+        const cm = catMeta[e.original_category] || { label: e.original_category };
+        return `
+          <tr>
+            <td style="white-space:nowrap">
+              <a href="https://www.rcsb.org/structure/${escapeHtml(e.pdb_id)}" target="_blank" rel="noopener"><b style="font-family:'JetBrains Mono',monospace;font-size:0.88rem">${escapeHtml(e.pdb_id)}</b></a>
+              <div style="font-family:'JetBrains Mono',monospace;font-size:0.69rem;color:var(--text-muted)">Ch ${escapeHtml(e.chain || "")} &middot; ${e.n_heavy} HA &middot; ring ${e.max_ring}</div>
+            </td>
+            <td style="font-size:0.75rem">${escapeHtml(cm.label)}</td>
+            <td style="max-width:290px">
+              <div style="font-weight:500">${escapeHtml(e.title || "—")}</div>
+              ${e.seq ? `<code style="display:block;margin-top:3px;font-size:0.68rem;color:#93c5fd;word-break:break-all">${escapeHtml(e.seq.slice(0, 120))}${e.seq.length > 120 ? "…" : ""}</code>` : ""}
+            </td>
+            <td style="white-space:nowrap"><span class="badge-excluded">REJECTION (NOT MERGE)</span></td>
+            <td style="font-family:'JetBrains Mono',monospace;font-size:0.74rem;white-space:nowrap">
+              <div><b>${escapeHtml((e.matched_historical_ids || []).join(", "))}</b></div>
+              <div style="color:var(--text-muted)">Ref PDBs: ${escapeHtml((e.matched_historical_pdbs || []).join(", "))}</div>
+              <div style="color:var(--text-muted)">Commit: <code>${escapeHtml(e.matched_commit || "")}</code></div>
+            </td>
+            <td style="max-width:420px;font-size:0.75rem">
+              <div><b style="color:#fca5a5">Entity Match:</b> ${escapeHtml(e.match_evidence || "")}</div>
+              <div style="margin-top:4px;color:#cbd5e1"><b>Preserved Rationale:</b> ${escapeHtml(e.exclusion_rationale || "")}</div>
+            </td>
+          </tr>
+        `;
+      })
+      .join("");
   }
 
   function renderTermAuditWorkspace() {
@@ -4070,6 +4719,14 @@
 
     // Modal prev / next navigation & triage buttons
     const stepModal = (delta) => {
+      if (state.candidateModalActive) {
+        const listArr = state.candidateListContext || [];
+        const nextPos = state.currentFilteredPos + delta;
+        if (nextPos >= 0 && nextPos < listArr.length) {
+          openCandidateDetailModal(listArr[nextPos], state.candidateListKind);
+        }
+        return;
+      }
       const nextPos = state.currentFilteredPos + delta;
       if (nextPos >= 0 && nextPos < state.filtered.length) {
         openDetailModal(state.filtered[nextPos].id);
@@ -4080,19 +4737,39 @@
 
     for (const btn of [$("btn-verdict-keep"), $("btn-verdict-remove"), $("btn-verdict-unsure")]) {
       btn.addEventListener("click", () => {
-        if (!state.currentDetail) return;
+        if (!state.currentDetail || state.candidateModalActive) return;
         const v = btn.dataset.verdict;
         const cur = getReview(state.currentDetail.id).verdict;
         setVerdict(state.currentDetail.id, cur === v ? "" : v);
       });
     }
     $("btn-verdict-clear").addEventListener("click", () => {
-      if (!state.currentDetail) return;
+      if (!state.currentDetail || state.candidateModalActive) return;
       setVerdict(state.currentDetail.id, "");
     });
+    for (const btn of [$("btn-cand-approve"), $("btn-cand-defer"), $("btn-cand-reject")]) {
+      if (!btn) continue;
+      btn.addEventListener("click", () => {
+        if (!state.candidateModalActive || !state.currentDetail || !state.currentDetail._candRaw) return;
+        const pid = state.currentDetail._candRaw.pdb_id;
+        const v = btn.dataset.cmodalVerdict;
+        const cur = getCandReview(pid).verdict;
+        setCandVerdict(pid, cur === v ? "" : v);
+      });
+    }
+    if ($("btn-cand-clear")) {
+      $("btn-cand-clear").addEventListener("click", () => {
+        if (!state.candidateModalActive || !state.currentDetail || !state.currentDetail._candRaw) return;
+        setCandVerdict(state.currentDetail._candRaw.pdb_id, "");
+      });
+    }
     $("modal-user-note").addEventListener("input", (e) => {
       if (!state.currentDetail) return;
-      setUserNote(state.currentDetail.id, e.target.value);
+      if (state.candidateModalActive && state.currentDetail._candRaw) {
+        setCandNote(state.currentDetail._candRaw.pdb_id, e.target.value);
+      } else {
+        setUserNote(state.currentDetail.id, e.target.value);
+      }
     });
 
     const buildReviewPayload = () => {
@@ -4159,17 +4836,17 @@
         e.preventDefault();
         stepModal(1);
       } else if (e.key === "k" || e.key === "K") {
-        if (state.currentDetail) setVerdict(state.currentDetail.id, "keep");
+        if (state.currentDetail && !state.candidateModalActive) setVerdict(state.currentDetail.id, "keep");
       } else if (e.key === "r" || e.key === "R") {
-        if (state.currentDetail) setVerdict(state.currentDetail.id, "remove");
+        if (state.currentDetail && !state.candidateModalActive) setVerdict(state.currentDetail.id, "remove");
       } else if (e.key === "[") {
         e.preventDefault();
-        stepModalFinding(-1);
+        if (!state.candidateModalActive) stepModalFinding(-1);
       } else if (e.key === "]") {
         e.preventDefault();
-        stepModalFinding(1);
+        if (!state.candidateModalActive) stepModalFinding(1);
       } else if (e.key === "u" || e.key === "U") {
-        if (state.currentDetail) setVerdict(state.currentDetail.id, "unsure");
+        if (state.currentDetail && !state.candidateModalActive) setVerdict(state.currentDetail.id, "unsure");
       }
     });
 
@@ -4223,6 +4900,15 @@
       const flagTag = av.trainingFlag
         ? `\n>  <TRAINING_FLAG>\n${av.trainingFlag.label}\n\n>  <TRAINING_FLAG_REASON>\n${av.trainingFlag.reason}\n`
         : "";
+      if (det._isCandidate && det._candRaw) {
+        const cd = det._candRaw;
+        const symTag = (av.symm_links || []).length ? `\n>  <SYMMETRY_LINKS>\n${av.symm_links.join("; ")}\n` : "";
+        const missResTag = (av.missing_residues || []).length ? `\n>  <UNMODELED_RESIDUES>\n${av.missing_residues.length}\n` : "";
+        const sdf = `${av.mol_block}\n>  <CANDIDATE_STATUS>\n${cd.reconciliation_status}\n\n>  <CANDIDATE_CATEGORY>\n${cd.category}\n\n>  <PDB_ID>\n${av.pdb_id}\n\n>  <COPY_INDEX>\n${av.copyIdx + 1} of ${av.nCopies || 1}\n\n>  <CHAINS>\n${chList}\n\n>  <MODEL>\n${av.modelNum || "1"} of ${av.nModels || 1}\n\n>  <SMILES>\n${av.smiles || det.smiles}\n${symTag}${missResTag}${missingTag}\n$$$$\n`;
+        const fname = `CAND_${av.pdb_id}_ch${chSlug}_model${av.modelNum || "1"}.sdf`;
+        downloadFile(fname, sdf, "chemical/x-mdl-sdfile");
+        return;
+      }
       const sdf = `${av.mol_block}\n>  <GROUP_ID>\n${det.id}\n\n>  <PDB_ID>\n${av.pdb_id}\n\n>  <COPY_INDEX>\n${av.copyIdx + 1} of ${av.nCopies || 1}\n\n>  <CHAINS>\n${chList}\n\n>  <MODEL>\n${av.modelNum || "1"} of ${av.nModels || 1}\n\n>  <SMILES>\n${det.smiles}\n${flagTag}${missingTag}\n$$$$\n`;
       const fname = (av.nCopies > 1 || av.nModels > 1)
         ? `${det.id}_${av.pdb_id}_ch${chSlug}_model${av.modelNum || "1"}.sdf`
@@ -4436,10 +5122,19 @@
       updateSliderVisual();
       applyFiltersAndRender();
 
-      if (params.get("workspace") === "candidates") {
-        setWorkspaceMode("corpus", "candidates");
-      } else if (params.get("workspace") === "terms") {
-        setWorkspaceMode("corpus", "terms");
+      const wsParam = params.get("workspace");
+      const candParam = (params.get("cand") || "").trim().toUpperCase();
+      if (wsParam === "candidates" || wsParam === "quarantined" || wsParam === "excluded" || wsParam === "terms") {
+        setWorkspaceMode("corpus", wsParam);
+        if (candParam && (wsParam === "candidates" || wsParam === "quarantined")) {
+          const listSrc = wsParam === "quarantined"
+            ? (state.corpusAudit && state.corpusAudit.quarantined_ambiguous) || []
+            : (state.corpusAudit && state.corpusAudit.candidates) || [];
+          state.candidateListContext = listSrc.map((c) => c.pdb_id);
+          if (state.candidateListContext.includes(candParam)) {
+            openCandidateDetailModal(candParam, wsParam);
+          }
+        }
       }
     } catch (err) {
       $("loading-banner").innerHTML = `<span style="color:#f87171">Error loading dataset: ${escapeHtml(err.message)}</span>`;

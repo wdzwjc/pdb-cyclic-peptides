@@ -1007,6 +1007,14 @@ def main():
     print(f"  Atlas graphs with evidenced terms: {len(gid_terms)} / {len(index)}")
     print(f"  Candidate entries for separate review: {len(candidates_out)}")
 
+    # Persistent regression guard: reconcile against historical_exclusions.json & verify 0 reintroduced removals
+    reg_script = Path(__file__).resolve().parent / "test_candidate_reconciliation.py"
+    if reg_script.exists():
+        import subprocess
+        rc = subprocess.run(["python3", str(reg_script)], check=False).returncode
+        if rc != 0:
+            raise SystemExit(f"Candidate reconciliation regression check failed (exit {rc}); run reconcile_candidates_2d3d.py!")
+
 
 if __name__ == "__main__":
     main()
