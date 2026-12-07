@@ -191,6 +191,7 @@
     Ni: "#10b981",
     Cd: "#facc15",
     Y:  "#38bdf8",
+    Ga: "#f472b6",
   };
 
   const STORAGE_KEY = "pdb_cp_atlas_manual_reviews_v1";
