@@ -116,9 +116,15 @@ def main() -> int:
     if leaked:
         errors.append(f"Candidate PDBs leaked into confirmed atlas: {sorted(leaked)}")
 
-    # 4. Verify ZERO historically removed entities, ZERO low-priority DKP candidates, & ZERO cofactor/buffer mis-targets in active candidates
+    # 4. Verify ZERO historically removed entities, ZERO low-priority DKP candidates, ZERO curator-rejected quarantined entries, & ZERO cofactor/buffer mis-targets
+    curator_rejected_quar = {"3O24", "4Y5T", "5BV0", "2WFU", "2WFV"}
+    for q in quarantined:
+        if q["pdb_id"] in curator_rejected_quar:
+            errors.append(f"Quarantined candidate {q['pdb_id']} was already curator-rejected and must remain in excluded_historical_matches")
     for c in active:
         pid = c["pdb_id"]
+        if pid in curator_rejected_quar:
+            errors.append(f"Active candidate {pid} was already curator-rejected")
         if c.get("priority") == "low" or c.get("category") == "small_ring_dkp_6_to_8":
             errors.append(f"Active candidate {pid} is curator-removed low-priority DKP ({c.get('category')})")
         if pid in rem_pdbs:

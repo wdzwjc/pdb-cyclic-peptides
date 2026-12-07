@@ -392,8 +392,8 @@
       <div class="corpus-ws-actions">
         <div class="segmented segmented-4" id="corpus-ws-tabs">
           <button class="seg-btn active" data-wstab="candidates" type="button">Active Candidates (<span id="ws-cand-tab-count">172</span>)</button>
-          <button class="seg-btn" data-wstab="quarantined" type="button">Quarantined / Ambiguous (<span id="ws-quar-tab-count">8</span>)</button>
-          <button class="seg-btn" data-wstab="excluded" type="button">Historical Exclusions (<span id="ws-excl-tab-count">42</span>)</button>
+          <button class="seg-btn" data-wstab="quarantined" type="button">Quarantined / Ambiguous (<span id="ws-quar-tab-count">3</span>)</button>
+          <button class="seg-btn" data-wstab="excluded" type="button">Historical Exclusions (<span id="ws-excl-tab-count">47</span>)</button>
           <button class="seg-btn" data-wstab="terms" type="button">Evidenced Terms &amp; Confounders (40)</button>
         </div>
         <button id="btn-export-cand-reviews" class="btn btn-outline" type="button" title="Export your candidate Approve/Defer/Reject verdicts as JSON">Export Candidate Verdicts (<span id="cand-review-count">0</span>)</button>
@@ -511,7 +511,7 @@
       <div id="excl-summary-strip" class="excl-summary-strip"></div>
       <div class="ws-toolbar">
         <span class="badge-excluded">READ-ONLY &mdash; HISTORICALLY REMOVED ENTITIES</span>
-        <span id="excl-results-count" class="results-summary" style="flex:1">42 excluded entities (9 historically removed Insulins + 33 curator-removed low-priority 6–8 atom DKP dipeptides; read-only 2D/3D inspection preserved).</span>
+        <span id="excl-results-count" class="results-summary" style="flex:1">47 excluded entities (9 historically removed Insulins + 33 curator-removed low-priority DKPs + 5 curator-rejected quarantined entries; read-only 2D/3D inspection preserved).</span>
         <div class="view-toggle">
           <button id="btn-excl-grid" class="icon-btn active" title="Card grid view with 2D molecular graphs" type="button">Grid</button>
           <button id="btn-excl-table" class="icon-btn" title="Compact table view" type="button">Table</button>
@@ -833,6 +833,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=20261207-1356"></script>
+  <script src="app.js?v=20261207-1408"></script>
 </body>
 </html>
