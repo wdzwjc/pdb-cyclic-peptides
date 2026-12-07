@@ -5555,6 +5555,8 @@
             openCandidateDetailModal(candParam, wsParam);
           }
         }
+      } else if (state.workspaceMode === "corpus") {
+        setWorkspaceMode("corpus", state.wsTab);
       }
     } catch (err) {
       $("loading-banner").innerHTML = `<span style="color:#f87171">Error loading dataset: ${escapeHtml(err.message)}</span>`;
