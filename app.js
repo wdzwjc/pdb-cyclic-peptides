@@ -3285,7 +3285,7 @@
       covalent_to_receptor: baseCopy.covalent_to_receptor,
       mean_bfactor: baseCopy.mean_bfactor,
       missingAtoms,
-      trainingFlag: det._isCandidate ? null : getTrainingFlag(inst, safeCopyIdx, modelNum),
+      trainingFlag: getTrainingFlag(inst, safeCopyIdx, modelNum),
       // Candidate-only disclosures (undefined in confirmed atlas mode)
       ...(candCopyRaw ? {
         n_heavy: candCopyRaw.n_heavy,
@@ -3797,6 +3797,7 @@
       partner_chains: defCp.partner_chains || {},
       covalent_to_receptor: Boolean(defCp.covalent_to_receptor),
       mean_bfactor: defCp.mean_bfactor,
+      training_flags: cd.training_flags || null,
     };
 
     const det = {
@@ -4183,6 +4184,8 @@
       : `<span class="af-sev ${c.priority === "high" ? "high" : c.priority === "medium" ? "medium" : "low"}">${escapeHtml(c.priority)}</span>`;
 
     const diagPills = [];
+    if (c.bad_for_training) diagPills.push(`<span class="badge-training-bad" title="${escapeHtml(c.training_flag_reason || "Flagged bad for training")}">${escapeHtml(c.training_flag_label || "bad for training")}</span>`);
+    if (c.whole_over_256_ha) diagPills.push(`<span class="badge-cand-disc" title="Full deposited chain is over 256 HA as a whole (${escapeHtml(String(c.whole_chain_modeled_ha || ">256"))} modeled HA + unmodeled residues); only the cyclic-peptide fragment is shown">Whole chain &gt;256 HA</span>`);
     if ((c.n_frags || 1) > 1) diagPills.push(`<span class="badge-cand-disc">${c.n_frags} frags (open)</span>`);
     if (c.has_missing_disclosure) diagPills.push(`<span class="badge-cand-disc">Missing res/atoms</span>`);
     if (c.has_symm_links) diagPills.push(`<span class="badge-cand-disc">Symm link</span>`);
@@ -4441,6 +4444,8 @@
             }).join(" ")
           : "";
         const discChips = [];
+        if (c.bad_for_training) discChips.push(`<span class="badge-training-bad" title="${escapeHtml(c.training_flag_reason || "Flagged bad for training")}">${escapeHtml(c.training_flag_label || "bad for training")}</span>`);
+        if (c.whole_over_256_ha) discChips.push(`<span class="badge-cand-disc" title="Full deposited chain is over 256 HA as a whole (${escapeHtml(String(c.whole_chain_modeled_ha || ">256"))} modeled HA + unmodeled residues); only the cyclic-peptide fragment is shown">Whole chain &gt;256 HA</span>`);
         if ((c.n_frags || 1) > 1) discChips.push(`<span class="badge-cand-disc">${c.n_frags} frags (open)</span>`);
         if (c.has_missing_disclosure) discChips.push(`<span class="badge-cand-disc">Missing res/atoms</span>`);
         if (c.has_symm_links) discChips.push(`<span class="badge-cand-disc">Symm link</span>`);

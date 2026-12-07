@@ -169,6 +169,24 @@ def main() -> int:
             for ar in (sc.get("atlas_related") or [])
         ):
             errors.append(f"Reconstructed symmetry CP {spdb} missing exact_2d_graph_in_confirmed_atlas link to {exp_atlas}")
+
+    # Verify 5LXM keeps only the 138 HA cyclic-peptide fragment with missing-res, >256 HA whole-chain, & bad-for-training labels
+    c5 = act_by_pdb.get("5LXM")
+    if not c5:
+        errors.append("5LXM missing from active candidates")
+    else:
+        d5 = json.load(open(SITE_DIR / c5["detail_file"]))
+        tf5 = (d5.get("training_flags") or {}).get("0:1") or {}
+        if (
+            c5.get("n_heavy") != 138
+            or c5.get("n_frags") != 1
+            or c5.get("max_ring") != 21
+            or not c5.get("has_missing_disclosure")
+            or not c5.get("whole_over_256_ha")
+            or not c5.get("bad_for_training")
+            or tf5.get("label") != "bad for training"
+        ):
+            errors.append(f"5LXM fragment/flag invariants failed: row={c5.get('n_heavy')}HA/{c5.get('n_frags')}frags, tf={tf5}")
     for q in quarantined:
         if q["pdb_id"] in curator_rejected_all:
             errors.append(f"Quarantined candidate {q['pdb_id']} was already curator-rejected and must remain in excluded_historical_matches")
