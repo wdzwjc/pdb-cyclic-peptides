@@ -108,10 +108,10 @@ def main() -> int:
     rem_ik14s = {r["inchikey_14"] for r in rej_list if r.get("inchikey_14")}
     ins_ref_k4 = [kmers(r.get("sequence", ""), 4) for r in rej_list if r.get("gid") in INSULIN_REF_GIDS]
 
-    # 3. Confirmed atlas strict separation, <=256 HA cap, & merged high-priority verification
-    if len(atlas) != 3070:
-        errors.append(f"Confirmed atlas count unexpected: {len(atlas)} != 3070")
-    if summ.get("unique_2d_graphs") != 3070:
+    # 3. Confirmed atlas strict separation, <=256 HA cap, & merged candidate verification
+    if len(atlas) != 3075:
+        errors.append(f"Confirmed atlas count unexpected: {len(atlas)} != 3075")
+    if summ.get("unique_2d_graphs") != 3075:
         errors.append(f"summary.json unique_2d_graphs unexpected: {summ.get('unique_2d_graphs')}")
     over_256 = [g["id"] for g in atlas if g["ha"] > 256]
     if over_256:
@@ -122,9 +122,10 @@ def main() -> int:
         errors.append(f"Non-merged candidate/excluded PDBs leaked into confirmed atlas: {sorted(leaked)}")
     missing_merged = s_mrg - atlas_pdbs
     if missing_merged:
-        errors.append(f"Merged high-priority PDBs missing from confirmed atlas: {sorted(missing_merged)}")
+        errors.append(f"Merged PDBs missing from confirmed atlas: {sorted(missing_merged)}")
 
-    # Verify 7K2I (ring=21), 6XF3+6XF4 deduplicated, and retired >256 HA 6CG4/6CG5 in exclusions
+    # Verify 7K2I (ring=21), 6XF3+6XF4 deduplicated, retired >256 HA 6CG4/6CG5 in exclusions,
+    # and all 8 review-34 approved CPs merged cleanly (3 deduplicated + 5 new graphs)
     atlas_by_id = {g["id"]: g for g in atlas}
     if atlas_by_id.get("CP03134", {}).get("mr") != 21 or "7K2I" not in atlas_by_id.get("CP03134", {}).get("all_pdbs", []):
         errors.append("7K2I (CP03134) missing or not closed to 21-atom ring in confirmed atlas")
@@ -133,71 +134,62 @@ def main() -> int:
     if "CP03133" in atlas_by_id or not ({"6CG4", "6CG5"} <= s_exc):
         errors.append(">256 HA 6CG4/6CG5 (retired CP03133) must be in excluded_historical_matches, not confirmed atlas")
 
-    # 4. Verify ZERO historically removed entities, ZERO low/high-priority candidates, ZERO curator-rejected candidates (incl. 6RK9, 6S5P, 1V4F), & ZERO cofactor/buffer mis-targets
+    # Verify deduplicated sister merges: 6UF4->CP00868, 6UDR->CP00968, 6UF9->CP02298
+    for dgid, expected_pdbs, exp_ha in [
+        ("CP00868", {"6UDZ", "6UF4"}, 78),
+        ("CP00968", {"6UDW", "6UDR"}, 84),
+        ("CP02298", {"6UFA", "6UF9"}, 204),
+    ]:
+        g = atlas_by_id.get(dgid)
+        if not g or set(g.get("all_pdbs", [])) != expected_pdbs:
+            errors.append(f"Deduplicated atlas graph {dgid} expected PDBs {sorted(expected_pdbs)}, got {g.get('all_pdbs') if g else None}")
+        else:
+            dc_data = json.load(open(DATA_DIR / "details" / f"chunk_{g['dc']:03d}.json"))[dgid]
+            new_pid = (expected_pdbs - {"6UDZ", "6UDW", "6UFA"}).pop()
+            n_inst = next((x for x in dc_data["instances"] if x["pdb_id"] == new_pid), None)
+            if not n_inst or len(n_inst.get("map2d") or []) != exp_ha:
+                errors.append(f"Merged instance {new_pid} in {dgid} missing {exp_ha}-atom chiral map2d")
+
+    # Verify 5 novel promoted graphs CP03196..CP03200 (6UGB, 6UF7, 6UF8, 5LXM, 6S0Y)
+    dc62 = json.load(open(DATA_DIR / "details" / "chunk_062.json"))
+    for ngid, npdb, exp_ha, exp_ring in [
+        ("CP03196", "6UGB", 78, 27),
+        ("CP03197", "6UF7", 82, 30),
+        ("CP03198", "6UF8", 96, 36),
+        ("CP03199", "5LXM", 138, 21),
+        ("CP03200", "6S0Y", 223, 22),
+    ]:
+        g = atlas_by_id.get(ngid)
+        if not g or g.get("all_pdbs") != [npdb] or g.get("ha") != exp_ha or g.get("mr") != exp_ring:
+            errors.append(f"Promoted graph {ngid} ({npdb}) index mismatch: {g}")
+            continue
+        gd = dc62.get(ngid)
+        if not gd:
+            errors.append(f"Promoted graph {ngid} missing from details/chunk_062.json")
+            continue
+        inst0 = gd["instances"][0]
+        if ngid == "CP03196":
+            cp_file = DATA_DIR / "copies" / "CP03196.json"
+            if not cp_file.is_file():
+                errors.append("CP03196 (6UGB) missing data/copies/CP03196.json")
+            else:
+                cp_map = json.load(open(cp_file)).get("6UGB", {})
+                for ci in ("0", "1"):
+                    mets = (cp_map.get(ci) or {}).get("metals") or []
+                    if sum(1 for m in mets if m.get("el") == "Zn") != 3 or sum(1 for m in mets if m.get("el") == "Na") != 2:
+                        errors.append(f"CP03196 (6UGB) copy {ci} expected 3 Zn + 2 Na virtual metals")
+        if ngid == "CP03199":
+            tf5 = (inst0.get("training_flags") or {}).get("0:1") or {}
+            if tf5.get("label") != "bad for training" or not g.get("bad_conf"):
+                errors.append(f"CP03199 (5LXM) missing bad-for-training flag or bad_conf in Confirmed Atlas")
+
+    # 4. Verify ZERO historically removed entities, ZERO low/high-priority candidates, ZERO curator-rejected candidates, & ZERO cofactor/buffer mis-targets
     curator_rejected_all = {
         "3O24", "4Y5T", "5BV0", "2WFU", "2WFV", "1HOY", "6S7G", "8AN9",
         "5UI7", "1E4X", "7AXP", "3F58", "5DXG", "8R8V", "8TOQ", "6T2E", "6RK9",
         "6S5P", "1V4F",
+        "1VWF", "1V6Q", "1V7H", "1A3I", "1A3J",
     }
-    # Verify all 8 symmetry-expanded multi-chain cyclic peptides are reconstructed and closed
-    expected_symm_cps = {
-        "6UGB": (3, 27, 78, None),
-        "6UF4": (2, 30, 78, "CP00868"),
-        "6UF7": (2, 30, 82, None),
-        "6UDR": (2, 30, 84, "CP00968"),
-        "6UF8": (2, 36, 96, None),
-        "6UF9": (2, 72, 204, "CP02298"),
-        "1VWF": (2, 52, 120, None),
-        "6S0Y": (2, 22, 223, None),
-    }
-    act_by_pdb = {c["pdb_id"]: c for c in active}
-    for spdb, (exp_nch, exp_ring, exp_ha, exp_atlas) in expected_symm_cps.items():
-        if spdb not in act_by_pdb:
-            errors.append(f"Expected reconstructed symmetry CP {spdb} missing from active candidates")
-            continue
-        sc = act_by_pdb[spdb]
-        if sc.get("n_frags") != 1 or sc.get("max_ring") != exp_ring or sc.get("n_heavy") != exp_ha or sc.get("has_symm_links"):
-            errors.append(
-                f"Reconstructed symmetry CP {spdb} mismatch: frags={sc.get('n_frags')}, ring={sc.get('max_ring')}!={exp_ring}, ha={sc.get('n_heavy')}!={exp_ha}, symm={sc.get('has_symm_links')}"
-            )
-        sdet = json.load(open(SITE_DIR / sc["detail_file"]))
-        scp0 = sdet["copies"][0]
-        if len(scp0.get("auth_chains", [])) != exp_nch:
-            errors.append(f"Reconstructed symmetry CP {spdb} expected {exp_nch} chains, got {scp0.get('auth_chains')}")
-        if exp_atlas and not any(
-            ar.get("gid") == exp_atlas and ar.get("match_type") == "exact_2d_graph_in_confirmed_atlas"
-            for ar in (sc.get("atlas_related") or [])
-        ):
-            errors.append(f"Reconstructed symmetry CP {spdb} missing exact_2d_graph_in_confirmed_atlas link to {exp_atlas}")
-        if spdb == "6UGB":
-            for ci, scp in enumerate(sdet["copies"]):
-                mets = scp.get("metals") or []
-                n_zn = sum(1 for m in mets if m.get("el") == "Zn")
-                n_na = sum(1 for m in mets if m.get("el") == "Na")
-                if n_zn != 3 or n_na != 2:
-                    errors.append(f"6UGB copy {ci} expected 3 Zn + 2 Na symmetry-expanded metals, got Zn={n_zn}, Na={n_na}")
-                for m in mets:
-                    for a_ser, dist in (m.get("coords") or []):
-                        if not (1 <= a_ser <= scp["n_heavy"]) or dist > 2.85:
-                            errors.append(f"6UGB copy {ci} invalid metal donor {a_ser} ({dist} Å)")
-
-    # Verify 5LXM keeps only the 138 HA cyclic-peptide fragment with missing-res, >256 HA whole-chain, & bad-for-training labels
-    c5 = act_by_pdb.get("5LXM")
-    if not c5:
-        errors.append("5LXM missing from active candidates")
-    else:
-        d5 = json.load(open(SITE_DIR / c5["detail_file"]))
-        tf5 = (d5.get("training_flags") or {}).get("0:1") or {}
-        if (
-            c5.get("n_heavy") != 138
-            or c5.get("n_frags") != 1
-            or c5.get("max_ring") != 21
-            or not c5.get("has_missing_disclosure")
-            or not c5.get("whole_over_256_ha")
-            or not c5.get("bad_for_training")
-            or tf5.get("label") != "bad for training"
-        ):
-            errors.append(f"5LXM fragment/flag invariants failed: row={c5.get('n_heavy')}HA/{c5.get('n_frags')}frags, tf={tf5}")
     for q in quarantined:
         if q["pdb_id"] in curator_rejected_all:
             errors.append(f"Quarantined candidate {q['pdb_id']} was already curator-rejected and must remain in excluded_historical_matches")

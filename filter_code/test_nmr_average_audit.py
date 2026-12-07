@@ -30,7 +30,7 @@ def main() -> int:
     idx = json.load(open(DATA / "index.json"))
     summ = json.load(open(DATA / "summary.json"))
 
-    if len(idx) != 3070 or summ.get("unique_2d_graphs") != 3070 or summ.get("unique_pdb_entries") != 3638:
+    if len(idx) != 3075 or summ.get("unique_2d_graphs") != 3075 or summ.get("unique_pdb_entries") != 3646:
         errors.append(f"Atlas counts unexpected: graphs={len(idx)}, summary={summ.get('unique_2d_graphs')}/{summ.get('unique_pdb_entries')}")
 
     emb = {x["pdb_id"]: x for x in audit["confirmed_embedded_averages"]}
@@ -43,6 +43,7 @@ def main() -> int:
     seen_emb, seen_par, seen_std = set(), set(), set()
     prior_2iae_ok = False
     prior_2rmi_cnt = 0
+    curator_5lxm_ok = False
     total_flagged = 0
 
     for p in sorted(glob.glob(str(DATA / "details" / "*.json"))):
@@ -63,6 +64,11 @@ def main() -> int:
                     prior_2rmi_cnt = len(tfs)
                     if prior_2rmi_cnt != 20:
                         errors.append(f"2RMI prior flags corrupted: {prior_2rmi_cnt} != 20")
+                elif gid == "CP03199" and pid == "5LXM":
+                    if list(tfs.keys()) == ["0:1"] and tfs["0:1"].get("label") == "bad for training":
+                        curator_5lxm_ok = True
+                    else:
+                        errors.append(f"5LXM curator flag corrupted: {list(tfs.keys())}")
 
                 # Confirmed embedded averages: ONLY exact ave_model flagged!
                 elif pid in emb:
@@ -115,12 +121,12 @@ def main() -> int:
                     if pid in unc_leg and inst.get("nmr_avg_confirmed"):
                         errors.append(f"Uncertain legacy companion {pid} erroneously marked confirmed")
 
-    if not prior_2iae_ok or prior_2rmi_cnt != 20:
-        errors.append(f"Prior curator flags check failed: 2IAE={prior_2iae_ok}, 2RMI={prior_2rmi_cnt}")
+    if not prior_2iae_ok or prior_2rmi_cnt != 20 or not curator_5lxm_ok:
+        errors.append(f"Curator flags check failed: 2IAE={prior_2iae_ok}, 2RMI={prior_2rmi_cnt}, 5LXM={curator_5lxm_ok}")
     if len(seen_emb) != 13 or len(seen_par) != 14 or len(seen_std) != 9:
         errors.append(f"Missing confirmed cases: emb={len(seen_emb)}/13, par={len(seen_par)}/14, std={len(seen_std)}/9")
-    if total_flagged != 57:
-        errors.append(f"Expected 57 total flagged conformers (36 NMR ave + 21 prior), got {total_flagged}")
+    if total_flagged != 58:
+        errors.append(f"Expected 58 total flagged conformers (36 NMR ave + 22 curator), got {total_flagged}")
 
     if errors:
         print(f"FAILED ({len(errors)} errors):")
@@ -132,8 +138,8 @@ def main() -> int:
         f"PASS: NMR average audit verified! "
         f"embedded={len(seen_emb)}, separate_paired={len(seen_par)}, separate_standalone={len(seen_std)}, "
         f"uncertain_legacy={len(unc_leg)}, uncertain_embedded={len(unc_emb)}, "
-        f"total_flagged_conformers={total_flagged} (36 NMR ave + 21 prior preserved), "
-        f"0 parent/member/unrelated leaks, atlas={len(idx)} graphs untouched."
+        f"total_flagged_conformers={total_flagged} (36 NMR ave + 22 curator preserved), "
+        f"0 parent/member/unrelated leaks, atlas={len(idx)} graphs."
     )
     return 0
 
