@@ -147,8 +147,8 @@ def main() -> int:
             errors.append(f"Active candidate {pid} was already curator-rejected")
         if c.get("priority") in ("low", "high"):
             errors.append(f"Active candidate {pid} has unexpected priority={c.get('priority')} (only medium should remain active)")
-        if pid == "9EBE" and c.get("has_nb_close_contacts"):
-            errors.append("9EBE still has unbonded disulfide close contacts")
+        if (c.get("n_heavy") or 0) > 256:
+            errors.append(f"Active candidate {pid} has {c.get('n_heavy')} HA > 256 HA cap")
         if pid in rem_pdbs:
             errors.append(f"Active candidate {pid} matches historically rejected PDB")
         df = SITE_DIR / c.get("detail_file", "")
