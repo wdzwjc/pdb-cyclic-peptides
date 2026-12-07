@@ -40,7 +40,7 @@
   "proposed_removal_graphs": 0,
   "manually_removed_count": 91,
   "nmr_average_companion_pdbs": 0,
-  "data_version": "20261207-2010-5efm-and-virtual-ions",
+  "data_version": "20261207-2015-stereo-review-and-virtual-ions",
   "metal_coordinated_graphs": 118,
   "metal_coordinated_instances": 132,
   "virtual_metal_ions_total": 174,
@@ -216,5 +216,28 @@
       "5EFM (SO4)"
     ],
     "covalently_linked_moieties_excluded": 6
+  },
+  "stereo_audit_summary": {
+    "graphs_scanned": 3075,
+    "unique_pdbs_scanned": 3662,
+    "copies_scanned": 6857,
+    "copy_model_conformers_scanned": 25424,
+    "altloc_evidence_pdbs_covered": 3662,
+    "altloc_evidence_pdbs_from_base_cache": 3596,
+    "altloc_evidence_pdbs_from_supplement_66": 66,
+    "altloc_evidence_pdbs_missing": 0,
+    "multimodel_pdbs_scanned_all_models": 1023,
+    "multimodel_pdbs_with_any_altloc": 0,
+    "multimodel_pdbs_with_later_model_altlocs": 0,
+    "indeterminate_ccd_references_marked": 615,
+    "indeterminate_ccd_non_nitrogen_marked": 26,
+    "indeterminate_ccd_forced_calls": 0,
+    "seven_prior_stereo_notes_verified": 7,
+    "entry_stereo_notes_added": 68,
+    "copy_scoped_stereo_notes_applied": 136,
+    "new_structural_audit_findings_added": 54,
+    "symmetry_false_positives_filtered": 6,
+    "coordinates_modified": false,
+    "prior_curation_overridden": false
   }
 }
