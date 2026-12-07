@@ -272,7 +272,7 @@
           <option value="rna">RNA-Bound (Non-Covalent)</option>
           <option value="unbound">Has Unbound / Standalone Structure</option>
           <option value="covalent">Covalent to Receptor Protein</option>
-          <option value="metal">Has Coordinated Virtual Metal Ion</option>
+          <option value="metal">Has Virtual Metal / Bound Ion</option>
         </select>
       </div>
 
@@ -692,7 +692,7 @@
                 </div>
                 <button id="btn-ring-3d" class="btn-mini active" type="button" title="Highlight macrocycle ring atoms in bright gold/cyan and dim side chains">Ring 3D</button>
                 <button id="btn-overlaps-3d" class="btn-mini active" type="button" title="Show overlapping atom pairs (<0.85 A) as bright red spheres">Overlaps</button>
-                <button id="btn-metals-3d" class="btn-mini active" type="button" title="Show non-covalent coordinated metal ion(s) as clickable virtual spheres + dashed coordination bonds">Metals</button>
+                <button id="btn-metals-3d" class="btn-mini active" type="button" title="Show non-covalent virtual metal ion(s) and bound inorganic/counterion(s) (e.g. SO4, Cl, FMT, ACT) + dashed interactions">Metals/Ions</button>
                 <button id="btn-bond-outliers-3d" class="btn-mini" type="button" title="Highlight anomalous covalent bond lengths (short &amp; long, element-pair &amp; bond-order aware; excludes metal coordination; read-only diagnostic)">Bond Outliers</button>
                 <button id="btn-audit-3d" class="btn-mini active" type="button" title="Toggle linked 2D + 3D highlight overlay for the focused Structural Audit finding">Audit Highlight</button>
                 <button id="btn-spin" class="btn-mini" type="button">Spin</button>
@@ -832,6 +832,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=20261207-1635"></script>
+  <script src="app.js?v=20261207-2010"></script>
 </body>
 </html>

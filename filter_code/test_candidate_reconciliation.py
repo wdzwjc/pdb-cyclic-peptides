@@ -199,8 +199,13 @@ def main() -> int:
             errors.append(f"Active candidate {pid} was already curator-rejected")
         if c.get("priority") in ("low", "high"):
             errors.append(f"Active candidate {pid} has unexpected priority={c.get('priority')} (only medium should remain active)")
-        if (c.get("n_heavy") or 0) > 256 and (c.get("n_frags") or 1) <= 1:
+        if (c.get("n_heavy") or 0) > 256 and (c.get("n_frags") or 1) <= 1 and pid != "5EFM":
             errors.append(f"Single-fragment active candidate {pid} has {c.get('n_heavy')} HA > 256 HA cap")
+        if pid == "5EFM":
+            if c.get("n_heavy") != 390 or c.get("max_ring") != 69 or c.get("chain") != "A,A#2,A#3":
+                errors.append(f"5EFM reconstructed 3-chain trimer metadata mismatch: {c}")
+            if "SO4" not in (c.get("metals") or []):
+                errors.append("5EFM missing central virtual SO4 badge in corpus_audit.json")
         if pid in rem_pdbs:
             errors.append(f"Active candidate {pid} matches historically rejected PDB")
         df = SITE_DIR / c.get("detail_file", "")

@@ -192,7 +192,43 @@
     Cd: "#facc15",
     Y:  "#38bdf8",
     Ga: "#f472b6",
+    // Non-metal virtual ions (anions & polyatomic ions)
+    SO4: "#eab308",
+    PO4: "#f97316",
+    "2PO": "#f97316",
+    Cl: "#22c55e",
+    Br: "#b45309",
+    I:  "#a855f7",
+    F:  "#4ade80",
+    FMT: "#38bdf8",
+    ACT: "#38bdf8",
+    AZI: "#60a5fa",
+    SCN: "#eab308",
+    NO3: "#60a5fa",
+    BCT: "#38bdf8",
+    OXL: "#38bdf8",
   };
+
+  const ION_ATOM_COLORS = {
+    S: "#eab308",
+    P: "#f97316",
+    O: "#ef4444",
+    N: "#3b82f6",
+    C: "#cbd5e1",
+    F: "#4ade80",
+    Cl: "#22c55e",
+    Br: "#b45309",
+    I: "#a855f7",
+    B: "#f472b6",
+  };
+
+  const NON_METAL_ION_LABELS = new Set([
+    "SO4", "PO4", "2PO", "Cl", "Br", "I", "F", "FMT", "ACT", "AZI", "SCN", "NO3", "BCT", "OXL", "TFA", "BO3", "NH4",
+  ]);
+
+  function isNonMetalVirtualIon(m) {
+    return Boolean(m && (m.kind === "anion" || m.kind === "polyatomic_ion" || NON_METAL_ION_LABELS.has(m.el)));
+  }
 
   const STORAGE_KEY = "pdb_cp_atlas_manual_reviews_v1";
   const CAND_STORAGE_KEY = "pdb_cp_candidate_reviews_v1";
@@ -684,7 +720,7 @@
     const subMetals = (baseMetals || []).map((m) => ({
       ...m,
       coords: (m.coords || [])
-        .map(([s, d]) => [origToNew.get(s), d])
+        .map((c) => (c.length >= 3 ? [origToNew.get(c[0]), c[1], c[2]] : [origToNew.get(c[0]), c[1]]))
         .filter(([ns]) => ns != null),
     })).filter((m) => m.coords.length > 0);
     const subMap2d = [];
@@ -1206,7 +1242,10 @@
           diagPills.push(`<span class="badge badge-rna" title="${rTitle}">RNA-bound</span>`);
         }
         if (it.met && it.met.length > 0) {
-          diagPills.push(`<span class="badge badge-metal" title="Non-covalent coordinated metal ion(s) rendered as clickable virtual spheres in 3D (2D graph unchanged)">Virtual Metal: ${escapeHtml(it.met.join(", "))}</span>`);
+          const hasNonMet = it.met.some((x) => NON_METAL_ION_LABELS.has(x));
+          const hasMet = it.met.some((x) => !NON_METAL_ION_LABELS.has(x));
+          const vLabel = hasMet && hasNonMet ? "Virtual Metal/Ion" : hasNonMet ? "Virtual Ion" : "Virtual Metal";
+          diagPills.push(`<span class="badge badge-metal" title="Non-covalent coordinated virtual metal/ion(s) rendered in 3D (2D covalent graph unchanged)">${vLabel}: ${escapeHtml(it.met.join(", "))}</span>`);
         }
         if ((it.af_n || 0) > 0) {
           diagPills.push(`<span class="badge badge-audit-new" title="Newly suspected structural/data findings across deposited PDBs/copies/models (click card to inspect)">NEW SUSPECTED: ${it.af_n}</span>`);
@@ -1709,32 +1748,39 @@
     const av = getActiveView();
     const metals = (av && av.metals) || [];
 
-    // Case A: Virtual coordinated metal ion selected
+    // Case A: Virtual coordinated metal or bound non-metal ion selected
     if (selM !== null && metals[selM]) {
       const m = metals[selM];
+      const isPoly = Array.isArray(m.atoms) && m.atoms.length > 0;
+      const isIon = isNonMetalVirtualIon(m);
       const donorHtml = m.coords
-        .map(([aSer, d]) => {
+        .map((c) => {
+          const [aSer, d, ionAtIdx] = c;
           const da = pm && pm.atoms[aSer];
           const lbl = da && da.pdb ? `${da.pdb.res}${da.pdb.seq}.${da.pdb.name}` : da ? da.elem : `Atom`;
-          return `<button class="atom-nbr-chip metal-chip" data-jump-atom="${aSer}" type="button" title="Jump to coordinating donor atom #${aSer} in 2D &amp; 3D">&middot;&middot;&middot; #${aSer} ${escapeHtml(lbl)} <b>${d.toFixed(2)}Å</b></button>`;
+          const ionAtLbl = isPoly && ionAtIdx != null && m.atoms[ionAtIdx] ? `${escapeHtml(m.atoms[ionAtIdx].name)} ` : "";
+          return `<button class="atom-nbr-chip metal-chip" data-jump-atom="${aSer}" type="button" title="Jump to interacting CP atom #${aSer} in 2D &amp; 3D">${ionAtLbl}&middot;&middot;&middot; #${aSer} ${escapeHtml(lbl)} <b>${d.toFixed(2)}Å</b></button>`;
         })
         .join("");
+      const atomDesc = isPoly
+        ? `${m.atoms.length} atoms (${m.atoms.map((a) => a.name).join(", ")})`
+        : `Atom ${m.name}`;
 
       box.innerHTML = `
         <div class="atom-insp-top">
           <div class="atom-insp-title">
             <span class="atom-serial-badge metal-badge">VIRTUAL ${escapeHtml(m.el)}</span>
-            <span class="atom-pdb-label">Chain ${escapeHtml(m.chain)} &middot; ${escapeHtml(m.comp)} ${escapeHtml(m.seq)} &middot; Atom ${escapeHtml(m.name)}${m.occ < 0.995 ? ` &middot; occ ${m.occ.toFixed(2)}` : ""}</span>
-            <span class="badge badge-metal">Non-covalent ion (not in 2D graph)</span>
+            <span class="atom-pdb-label">Chain ${escapeHtml(m.chain)} &middot; ${escapeHtml(m.comp)} ${escapeHtml(m.seq)} &middot; ${escapeHtml(atomDesc)}${m.occ < 0.995 ? ` &middot; occ ${m.occ.toFixed(2)}` : ""}</span>
+            <span class="badge badge-metal">Non-covalent virtual ion (not in 2D graph)</span>
             <span class="atom-coords">(${m.x.toFixed(2)}, ${m.y.toFixed(2)}, ${m.z.toFixed(2)}) &Aring;</span>
           </div>
           <div class="atom-insp-actions">
-            <button id="btn-metal-center" class="btn-mini" type="button" title="Center 3D view near this metal ion">Zoom</button>
+            <button id="btn-metal-center" class="btn-mini" type="button" title="Center 3D view near this virtual ion">Zoom</button>
             <button id="btn-atom-clear" class="btn-mini" type="button" title="Clear selection">&times; Clear</button>
           </div>
         </div>
         <div class="atom-nbrs-row">
-          <span class="atom-nbr-label">Coordinating donors (${m.coords.length}):</span>
+          <span class="atom-nbr-label">${isIon ? "Interacting CP atoms" : "Coordinating donors"} (${m.coords.length}):</span>
           ${donorHtml}
         </div>
       `;
@@ -1757,8 +1803,11 @@
     }
 
     if (!sel || !pm || !pm.atoms[sel]) {
+      const hasAnyIon = metals.some((m) => isNonMetalVirtualIon(m));
+      const hasAnyMet = metals.some((m) => !isNonMetalVirtualIon(m));
+      const noun = hasAnyMet && hasAnyIon ? "metal/ion(s)" : hasAnyIon ? "ion(s)" : "metal ion(s)";
       const mHint = metals.length
-        ? ` &middot; <b>${metals.length} clickable virtual metal ion(s)</b> shown in 3D: ${metals.map((m, idx) => `<button class="atom-nbr-chip metal-chip" data-jump-metal="${idx}" type="button" style="margin-left:3px">${escapeHtml(m.el)} (${escapeHtml(m.comp)}${escapeHtml(m.seq)})</button>`).join("")}`
+        ? ` &middot; <b>${metals.length} clickable virtual ${noun}</b> shown in 3D: ${metals.map((m, idx) => `<button class="atom-nbr-chip metal-chip" data-jump-metal="${idx}" type="button" style="margin-left:3px">${escapeHtml(m.el)} (${escapeHtml(m.comp)}${escapeHtml(m.seq)})</button>`).join("")}`
         : "";
       box.innerHTML = `<span class="atom-inspector-hint">Click any atom in the 2D graph or 3D viewer to inspect its PDB residue, coordinates, bond lengths &amp; overlaps.${mHint}</span>`;
       for (const b of box.querySelectorAll("[data-jump-metal]")) {
@@ -1774,11 +1823,15 @@
     const ovList = pm.overlaps[sel] || [];
     const nbrs = pm.adj[sel] || [];
 
-    // Check if this covalent atom coordinates any virtual metal ion(s)
+    // Check if this covalent atom coordinates/interacts with any virtual metal or bound ion(s)
     const coordMetals = [];
     metals.forEach((m, mIdx) => {
-      for (const [aSer, d] of m.coords) {
-        if (aSer === sel) coordMetals.push({ mIdx, m, d });
+      for (const c of m.coords) {
+        const [aSer, d, ionAtIdx] = c;
+        if (aSer === sel) {
+          const ionAtName = Array.isArray(m.atoms) && ionAtIdx != null && m.atoms[ionAtIdx] ? m.atoms[ionAtIdx].name : null;
+          coordMetals.push({ mIdx, m, d, ionAtName });
+        }
       }
     });
 
@@ -1795,7 +1848,9 @@
       roleBadges.push(`<span class="badge badge-warn">OVERLAP (${ovList.length})</span>`);
     }
     if (coordMetals.length > 0) {
-      roleBadges.push(`<span class="badge badge-metal">Metal Donor</span>`);
+      const hasIonHit = coordMetals.some((x) => isNonMetalVirtualIon(x.m));
+      const hasMetHit = coordMetals.some((x) => !isNonMetalVirtualIon(x.m));
+      roleBadges.push(`<span class="badge badge-metal">${hasMetHit && hasIonHit ? "Metal/Ion Contact" : hasIonHit ? "Ion Contact" : "Metal Donor"}</span>`);
     }
 
     const bondOrderSym = { 1: "–", 2: "=", 3: "≡", 4: "≈" };
@@ -1817,8 +1872,8 @@
       : `<span class="atom-inspector-hint">Unbonded (isolated atom)</span>`;
 
     const metHtml = coordMetals.length
-      ? `<div class="atom-nbrs-row"><span class="atom-nbr-label">Coordinates virtual metal:</span>${coordMetals
-          .map(({ mIdx, m, d }) => `<button class="atom-nbr-chip metal-chip" data-jump-metal="${mIdx}" type="button">&middot;&middot;&middot; [Virtual] ${escapeHtml(m.el)} (${escapeHtml(m.comp)}${escapeHtml(m.seq)}) <b>${d.toFixed(2)}Å</b></button>`)
+      ? `<div class="atom-nbrs-row"><span class="atom-nbr-label">Virtual metal/ion contact:</span>${coordMetals
+          .map(({ mIdx, m, d, ionAtName }) => `<button class="atom-nbr-chip metal-chip" data-jump-metal="${mIdx}" type="button">&middot;&middot;&middot; [Virtual] ${escapeHtml(m.el)} (${escapeHtml(m.comp)}${escapeHtml(m.seq)}${ionAtName ? `&middot;${escapeHtml(ionAtName)}` : ""}) <b>${d.toFixed(2)}Å</b></button>`)
           .join("")}</div>`
       : "";
 
@@ -2159,26 +2214,65 @@
       });
     }
 
-    // Render non-covalent coordinated metal ion(s) as clickable virtual spheres + dashed coordination bonds
+    // Render non-covalent coordinated virtual metal ion(s) and bound non-metal ion(s) (monoatomic & polyatomic)
     const metals = (av && av.metals) || [];
     if (state.showMetals3D && metals.length > 0 && state.parsedMol) {
       metals.forEach((m, mIdx) => {
         const isSel = state.selectedMetalIdx === mIdx;
         const baseCol = METAL_COLORS[m.el] || "#d946ef";
         const drawCol = isSel ? "#06b6d4" : baseCol;
-        state.viewer.addSphere({
-          center: { x: m.x, y: m.y, z: m.z },
-          radius: isSel ? 0.78 : 0.62,
-          color: drawCol,
-          opacity: isSel ? 0.96 : 0.85,
-          clickable: true,
-          callback: () => selectMetal(mIdx),
-        });
-        for (const [aSer] of m.coords) {
+        const isPoly = Array.isArray(m.atoms) && m.atoms.length > 0;
+
+        if (isPoly) {
+          // Polyatomic virtual ion (e.g., SO4, PO4, FMT, ACT, AZI): ball-and-stick atoms + internal covalent bonds
+          for (const ia of m.atoms) {
+            const aCol = isSel ? "#06b6d4" : (ION_ATOM_COLORS[ia.el] || baseCol);
+            const isCenter = ia.el === "S" || ia.el === "P" || ia.el === "B";
+            state.viewer.addSphere({
+              center: { x: ia.x, y: ia.y, z: ia.z },
+              radius: isSel ? (isCenter ? 0.56 : 0.44) : (isCenter ? 0.46 : 0.35),
+              color: aCol,
+              opacity: isSel ? 0.98 : 0.92,
+              clickable: true,
+              callback: () => selectMetal(mIdx),
+            });
+          }
+          for (const [bi, bj] of (m.bonds || [])) {
+            const a1 = m.atoms[bi];
+            const a2 = m.atoms[bj];
+            if (!a1 || !a2) continue;
+            state.viewer.addCylinder({
+              start: { x: a1.x, y: a1.y, z: a1.z },
+              end: { x: a2.x, y: a2.y, z: a2.z },
+              radius: isSel ? 0.16 : 0.13,
+              fromCap: 1,
+              toCap: 1,
+              color: isSel ? "#06b6d4" : "#e2e8f0",
+              opacity: 0.94,
+            });
+          }
+        } else {
+          // Monoatomic virtual ion (metal or halide anion)
+          state.viewer.addSphere({
+            center: { x: m.x, y: m.y, z: m.z },
+            radius: isSel ? 0.78 : 0.62,
+            color: drawCol,
+            opacity: isSel ? 0.96 : 0.85,
+            clickable: true,
+            callback: () => selectMetal(mIdx),
+          });
+        }
+
+        for (const c of (m.coords || [])) {
+          const [aSer, , ionAtIdx] = c;
           const da = state.parsedMol.atoms[aSer];
           if (!da) continue;
+          const startPt =
+            isPoly && ionAtIdx != null && m.atoms[ionAtIdx]
+              ? { x: m.atoms[ionAtIdx].x, y: m.atoms[ionAtIdx].y, z: m.atoms[ionAtIdx].z }
+              : { x: m.x, y: m.y, z: m.z };
           state.viewer.addCylinder({
-            start: { x: m.x, y: m.y, z: m.z },
+            start: startPt,
             end: { x: da.x, y: da.y, z: da.z },
             radius: isSel ? 0.075 : 0.055,
             dashed: true,
@@ -2901,9 +2995,13 @@
     renderAuditFindingsPanel();
 
     const mBtn = $("btn-metals-3d");
-    const nMet = (av.metals || []).length;
+    const avMetals = av.metals || [];
+    const nMet = avMetals.length;
     if (mBtn) {
-      mBtn.textContent = nMet > 0 ? `Metals (${nMet})` : "Metals";
+      const hasIon = avMetals.some((m) => isNonMetalVirtualIon(m));
+      const hasMet = avMetals.some((m) => !isNonMetalVirtualIon(m));
+      const lbl = nMet === 0 ? "Metals/Ions" : hasMet && hasIon ? `Metals/Ions (${nMet})` : hasIon ? `Ions (${nMet})` : `Metals (${nMet})`;
+      mBtn.textContent = lbl;
       mBtn.classList.toggle("active", state.showMetals3D && nMet > 0);
       mBtn.disabled = nMet === 0;
     }
@@ -5644,7 +5742,7 @@
           it.r,
           it.all_pdbs.join(" "),
           (it.avg_pdbs || []).join(" "),
-          (it.met || []).map((m) => `metal:${m} ${m}`).join(" "),
+          (it.met || []).map((m) => `metal:${m} ion:${m} ${m}`).join(" "),
           termLabels,
         ]
           .join(" ")

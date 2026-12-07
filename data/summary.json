@@ -40,7 +40,7 @@
   "proposed_removal_graphs": 0,
   "manually_removed_count": 91,
   "nmr_average_companion_pdbs": 0,
-  "data_version": "20261207-1704-fix-cp02409-cp02735",
+  "data_version": "20261207-2010-5efm-and-virtual-ions",
   "metal_coordinated_graphs": 118,
   "metal_coordinated_instances": 132,
   "virtual_metal_ions_total": 174,
@@ -90,7 +90,7 @@
     "flagged_conformers": 57,
     "prior_curator_geometry_flags": 21,
     "nmr_average_flags": 36,
-    "scope": "conformer (PDB / AU copy / model) \u2014 never leaks onto parent PDBs, non-average ensemble members, or unrelated graph instances",
+    "scope": "conformer (PDB / AU copy / model) — never leaks onto parent PDBs, non-average ensemble members, or unrelated graph instances",
     "entries": {
       "CP00778/2IAE": [
         "copy 1 (Ch N) model 1 only; Ch M unflagged"
@@ -197,5 +197,24 @@
     "CP03147",
     "CP03148",
     "CP03196"
-  ]
+  ],
+  "virtual_ions_summary": {
+    "criterion": "Free non-covalent ions (no _struct_conn covale links) with >=3 distinct CP residues contacted (<=3.4 A for O/N/F, <=3.6 A for Cl/Br/I) and receptor contacts <= CP contacts, OR >=2 distinct CP residues with 0 receptor contacts, octant enclosure >=6/8 within 6.5 A, and d_centroid/Rg <=0.90.",
+    "atlas_graphs_with_nonmetal_ions": 38,
+    "atlas_pdbs_with_nonmetal_ions": 31,
+    "atlas_copies_with_nonmetal_ions": 104,
+    "atlas_nonmetal_ions_added": 107,
+    "atlas_by_ion": {
+      "ACT": 5,
+      "AZI": 1,
+      "Cl": 40,
+      "FMT": 6,
+      "I": 1,
+      "SO4": 54
+    },
+    "active_candidates_with_nonmetal_ions": [
+      "5EFM (SO4)"
+    ],
+    "covalently_linked_moieties_excluded": 6
+  }
 }
