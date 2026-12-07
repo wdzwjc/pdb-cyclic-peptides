@@ -4,10 +4,10 @@
   "scan_errors": 0,
   "raw_cp_chains": 6787,
   "unique_cp_pdb_pairs": 3906,
-  "unique_pdb_entries": 3580,
-  "unique_2d_graphs": 3022,
-  "high_confidence_graphs": 2723,
-  "low_confidence_graphs": 299,
+  "unique_pdb_entries": 3655,
+  "unique_2d_graphs": 3086,
+  "high_confidence_graphs": 2740,
+  "low_confidence_graphs": 346,
   "review_graphs": 0,
   "vilya_riptides_like_graphs": 1945,
   "canonical_graphs": 971,
@@ -32,7 +32,7 @@
     "thioether": 395,
     "depsipeptide_ester": 334
   },
-  "max_heavy_atoms": 256,
+  "max_heavy_atoms": 508,
   "svg_chunk_size": 100,
   "detail_chunk_size": 50,
   "num_svg_chunks": 31,
@@ -40,7 +40,7 @@
   "proposed_removal_graphs": 0,
   "manually_removed_count": 91,
   "nmr_average_companion_pdbs": 0,
-  "data_version": "20261207-1422-rej-and-bonds",
+  "data_version": "20261207-1445-merge-high-cands",
   "metal_coordinated_graphs": 118,
   "metal_coordinated_instances": 132,
   "virtual_metal_ions_total": 174,
@@ -177,5 +177,7 @@
     "confirmed_separate_standalone_averages": 9,
     "uncertain_for_review": 17,
     "regression_check": "filter_code/test_nmr_average_audit.py"
-  }
+  },
+  "promoted_high_candidates_pdbs": 75,
+  "promoted_high_candidates_graphs": 64
 }

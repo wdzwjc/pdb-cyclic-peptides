@@ -72,20 +72,22 @@ def main() -> int:
     active = ca.get("candidates", [])
     excluded = ca.get("excluded_historical_matches", [])
     quarantined = ca.get("quarantined_ambiguous", [])
+    merged_atlas = ca.get("merged_into_atlas", [])
     rec = ca.get("reconciliation", {})
 
     # 1. Exact accounting & disjoint sets
     s_act = {c["pdb_id"] for c in active}
     s_exc = {c["pdb_id"] for c in excluded}
     s_qua = {c["pdb_id"] for c in quarantined}
-    if len(s_act) != len(active) or len(s_exc) != len(excluded) or len(s_qua) != len(quarantined):
-        errors.append("Duplicate PDB IDs within active/excluded/quarantined lists")
-    if (s_act & s_exc) or (s_act & s_qua) or (s_exc & s_qua):
-        errors.append(f"Overlapping sets: act&exc={s_act&s_exc}, act&qua={s_act&s_qua}, exc&qua={s_exc&s_qua}")
-    total_reconciled = len(active) + len(excluded) + len(quarantined)
+    s_mrg = {m["pdb_id"] for m in merged_atlas}
+    if len(s_act) != len(active) or len(s_exc) != len(excluded) or len(s_qua) != len(quarantined) or len(s_mrg) != len(merged_atlas):
+        errors.append("Duplicate PDB IDs within active/excluded/quarantined/merged lists")
+    if (s_act & s_exc) or (s_act & s_qua) or (s_exc & s_qua) or (s_mrg & (s_act | s_exc | s_qua)):
+        errors.append("Overlapping sets among active/excluded/quarantined/merged_into_atlas")
+    total_reconciled = len(active) + len(excluded) + len(quarantined) + len(merged_atlas)
     starting = rec.get("starting_candidates", 0)
     if total_reconciled != starting or starting != 222:
-        errors.append(f"Accounting mismatch: starting={starting}, active({len(active)})+excluded({len(excluded)})+quarantined({len(quarantined)})={total_reconciled}")
+        errors.append(f"Accounting mismatch: starting={starting}, active({len(active)})+excluded({len(excluded)})+quarantined({len(quarantined)})+merged({len(merged_atlas)})={total_reconciled}")
 
     # 2. Historical ledger distinguishes rejections from merges
     rej_list = hist.get("rejected_or_removed_entities", [])
@@ -106,20 +108,32 @@ def main() -> int:
     rem_ik14s = {r["inchikey_14"] for r in rej_list if r.get("inchikey_14")}
     ins_ref_k4 = [kmers(r.get("sequence", ""), 4) for r in rej_list if r.get("gid") in INSULIN_REF_GIDS]
 
-    # 3. Confirmed atlas strict separation
-    if len(atlas) != 3022:
-        errors.append(f"Confirmed atlas count changed unexpectedly: {len(atlas)} != 3022")
-    if summ.get("unique_2d_graphs") != 3022:
-        errors.append(f"summary.json unique_2d_graphs changed unexpectedly: {summ.get('unique_2d_graphs')}")
+    # 3. Confirmed atlas strict separation & merged high-priority verification
+    if len(atlas) != 3086:
+        errors.append(f"Confirmed atlas count unexpected: {len(atlas)} != 3086")
+    if summ.get("unique_2d_graphs") != 3086:
+        errors.append(f"summary.json unique_2d_graphs unexpected: {summ.get('unique_2d_graphs')}")
     atlas_pdbs = {p.upper() for g in atlas for p in (g.get("all_pdbs") or g.get("pdbs") or [])}
-    leaked = (s_act | s_qua) & atlas_pdbs
+    leaked = (s_act | s_qua | s_exc) & atlas_pdbs
     if leaked:
-        errors.append(f"Candidate PDBs leaked into confirmed atlas: {sorted(leaked)}")
+        errors.append(f"Non-merged candidate/excluded PDBs leaked into confirmed atlas: {sorted(leaked)}")
+    missing_merged = s_mrg - atlas_pdbs
+    if missing_merged:
+        errors.append(f"Merged high-priority PDBs missing from confirmed atlas: {sorted(missing_merged)}")
 
-    # 4. Verify ZERO historically removed entities, ZERO low-priority DKP candidates, ZERO curator-rejected candidates, & ZERO cofactor/buffer mis-targets
+    # Verify 7K2I (ring=21), 6XF3+6XF4 deduplicated, 6CG4+6CG5 deduplicated
+    atlas_by_id = {g["id"]: g for g in atlas}
+    if atlas_by_id.get("CP03134", {}).get("mr") != 21 or "7K2I" not in atlas_by_id.get("CP03134", {}).get("all_pdbs", []):
+        errors.append("7K2I (CP03134) missing or not closed to 21-atom ring in confirmed atlas")
+    if set(atlas_by_id.get("CP03158", {}).get("all_pdbs", [])) != {"6XF3", "6XF4"}:
+        errors.append("6XF3 + 6XF4 not deduplicated into single confirmed atlas graph CP03158")
+    if set(atlas_by_id.get("CP03133", {}).get("all_pdbs", [])) != {"6CG4", "6CG5"}:
+        errors.append("6CG4 + 6CG5 not deduplicated into single confirmed atlas graph CP03133")
+
+    # 4. Verify ZERO historically removed entities, ZERO low/high-priority candidates, ZERO curator-rejected candidates (incl. 6RK9), & ZERO cofactor/buffer mis-targets
     curator_rejected_all = {
         "3O24", "4Y5T", "5BV0", "2WFU", "2WFV", "1HOY", "6S7G", "8AN9",
-        "5UI7", "1E4X", "7AXP", "3F58", "5DXG", "8R8V", "8TOQ", "6T2E",
+        "5UI7", "1E4X", "7AXP", "3F58", "5DXG", "8R8V", "8TOQ", "6T2E", "6RK9",
     }
     for q in quarantined:
         if q["pdb_id"] in curator_rejected_all:
@@ -128,12 +142,10 @@ def main() -> int:
         pid = c["pdb_id"]
         if pid in curator_rejected_all:
             errors.append(f"Active candidate {pid} was already curator-rejected")
-        if pid == "7K2I" and c.get("max_ring") != 21:
-            errors.append(f"7K2I missing head-to-tail peptide bond fix (max_ring={c.get('max_ring')} != 21)")
+        if c.get("priority") in ("low", "high"):
+            errors.append(f"Active candidate {pid} has unexpected priority={c.get('priority')} (only medium should remain active)")
         if pid == "9EBE" and c.get("has_nb_close_contacts"):
             errors.append("9EBE still has unbonded disulfide close contacts")
-        if c.get("priority") == "low" or c.get("category") == "small_ring_dkp_6_to_8":
-            errors.append(f"Active candidate {pid} is curator-removed low-priority DKP ({c.get('category')})")
         if pid in rem_pdbs:
             errors.append(f"Active candidate {pid} matches historically rejected PDB")
         df = SITE_DIR / c.get("detail_file", "")
@@ -211,9 +223,9 @@ def main() -> int:
 
     print(
         f"PASS: Candidate reconciliation & 2D/3D coverage verified! "
-        f"starting={starting} -> active={len(active)}, excluded={len(excluded)}, quarantined={len(quarantined)}; "
+        f"starting={starting} -> active={len(active)}, excluded={len(excluded)}, quarantined={len(quarantined)}, merged_into_atlas={len(merged_atlas)}; "
         f"2D/3D checked={checked_2d3d}/{len(active)+len(quarantined)} (100%); "
-        f"confirmed_atlas={len(atlas)} (untouched); "
+        f"confirmed_atlas={len(atlas)} graphs ({len(atlas_pdbs)} PDBs); "
         f"historical_rejections={len(rej_list)}, historical_merges={len(mer_list)}."
     )
     return 0

@@ -3,6 +3,8 @@
 (function () {
   "use strict";
 
+  const HA_LIMIT = 512;
+
   const state = {
     summary: null,
     dataVersion: "",
@@ -25,7 +27,7 @@
     verdictFilter: "all",     // all | unreviewed | keep | remove | unsure
     diagFilter: "all",        // all | any_warn | overlap | disconn | open_ring | stretched | clean
     haMin: 0,
-    haMax: 256,
+    haMax: HA_LIMIT,
     ringMin: null,
     ringMax: null,
     resMin: null,
@@ -701,11 +703,11 @@
   }
 
   function updateSliderVisual() {
-    const minV = Math.max(0, Math.min(256, state.haMin));
-    const maxV = Math.max(minV, Math.min(256, state.haMax));
+    const minV = Math.max(0, Math.min(HA_LIMIT, state.haMin));
+    const maxV = Math.max(minV, Math.min(HA_LIMIT, state.haMax));
     const fill = $("ha-slider-fill");
-    fill.style.left = `${(minV / 256) * 100}%`;
-    fill.style.width = `${((maxV - minV) / 256) * 100}%`;
+    fill.style.left = `${(minV / HA_LIMIT) * 100}%`;
+    fill.style.width = `${((maxV - minV) / HA_LIMIT) * 100}%`;
     $("ha-readout").textContent = `${minV} – ${maxV}`;
   }
 
@@ -821,7 +823,8 @@
             `Full-archive scan of <b>263,763 / 263,763</b> PDB mmCIFs (0 failed) + 52,302 CCD definitions. ` +
             `Reconciled <b>${rec.starting_candidates}</b> starting candidates against complete removal/merge history (<code>${rec.historical_rejected_events_checked || 151}</code> rejected events, <code>${rec.historical_merged_events_distinguished || 65}</code> merges distinguished): ` +
             `<b>${cands.length}</b> active reviewable &middot; <b>${quars.length}</b> quarantined &middot; <b>${excls.length}</b> historically excluded. ` +
-            `<b>${rec.candidates_with_2d3d_views || (cands.length + quars.length)} / ${cands.length + quars.length}</b> have interactive 2D/3D views strictly separate from the <b>3,022</b> confirmed atlas graphs.`;
+            `<b>${cands.length + quars.length} / ${cands.length + quars.length}</b> remaining candidates have interactive 2D/3D views strictly separate from the <b>${fmtInt(state.allItems.length || 3086)}</b> confirmed atlas graphs` +
+            (rec.merged_into_atlas_count ? ` (<b>${rec.merged_into_atlas_count}</b> high-priority candidate PDBs merged into <b>${rec.merged_into_atlas_graphs || 64}</b> confirmed atlas graphs).` : `.`);
         }
       }
 
@@ -1069,7 +1072,8 @@
     let nReview = 0;
     let nRemoved = 0;
     const pdbSet = new Set();
-    const nBins = 26; // ~10 heavy atoms per bin (0..260)
+    const nBins = 32; // 16 heavy atoms per bin (0..512)
+    const binW = 16;
     const bins = new Array(nBins).fill(0);
 
     for (const it of state.filtered) {
@@ -1078,7 +1082,7 @@
       else if (it.c === "review") nReview++;
       else nRemoved++;
       for (const p of it.all_pdbs) pdbSet.add(p);
-      const bi = Math.min(nBins - 1, Math.floor(it.ha / 10));
+      const bi = Math.min(nBins - 1, Math.floor(it.ha / binW));
       bins[bi]++;
     }
 
@@ -1097,8 +1101,8 @@
     histEl.innerHTML = bins
       .map((cnt, i) => {
         const pct = Math.max(cnt > 0 ? 6 : 2, Math.round((cnt / maxBin) * 100));
-        const lo = i * 10;
-        const hi = Math.min(256, lo + 9);
+        const lo = i * binW;
+        const hi = Math.min(HA_LIMIT, lo + binW - 1);
         return `<div class="hist-bar" style="height:${pct}%" title="Heavy atoms ${lo}–${hi}: ${cnt.toLocaleString()} graphs"></div>`;
       })
       .join("");
@@ -3996,7 +4000,7 @@
     state.verdictFilter = "all";
     state.diagFilter = "all";
     state.haMin = 0;
-    state.haMax = 256;
+    state.haMax = HA_LIMIT;
     state.ringMin = null;
     state.ringMax = null;
     state.resMin = null;
@@ -4028,9 +4032,9 @@
     if ($("audit-evidence-select")) $("audit-evidence-select").value = "all";
     if ($("term-select")) $("term-select").value = "all";
     $("ha-min").value = "0";
-    $("ha-max").value = "256";
+    $("ha-max").value = String(HA_LIMIT);
     $("ha-slider-min").value = "0";
-    $("ha-slider-max").value = "256";
+    $("ha-slider-max").value = String(HA_LIMIT);
     $("ring-min").value = "";
     $("ring-max").value = "";
     $("res-min").value = "";
@@ -4063,6 +4067,13 @@
       state.auditStatus = "new";
       if ($("audit-status-select")) $("audit-status-select").value = "new";
       setInspectMode(true);
+    } else if (name === "ha_le256") {
+      state.haMin = 0;
+      state.haMax = 256;
+      $("ha-min").value = "0";
+      $("ha-max").value = "256";
+      $("ha-slider-min").value = "0";
+      $("ha-slider-max").value = "256";
     } else if (name === "ha_le96") {
       state.haMin = 0;
       state.haMax = 96;
@@ -4678,7 +4689,7 @@
       const nCur = Math.max(0, excls.length - nIns - nLow);
       strip.innerHTML = `
         <div><b>Read-Only Historical Reconciliation Ledger:</b> Checked all <b>${rec.starting_candidates || 222}</b> starting candidates against <b>${lsum.total_rejected_events_absent_from_head || rec.historical_rejected_events_checked || 151}</b> historical rejection events (<b>${lsum.unique_rejected_gids || 138}</b> unique GIDs, <b>${lsum.unique_rejected_pdbs || 92}</b> unique PDBs across full git history &amp; review exports), cleanly distinguished from <b>${lsum.total_merged_or_remapped_events || rec.historical_merged_events_distinguished || 65}</b> historical ID merges/remaps (merges are NOT rejections).</div>
-        <div><b>Reconciled Outcome:</b> <b>${excls.length}</b> excluded entities (<b>${nIns}</b> previously removed Insulins + <b>${nLow}</b> curator-removed low-priority 6&ndash;8 atom DKPs${nCur ? ` + <b>${nCur}</b> curator-rejected candidates` : ""}) &middot; <b>${rec.quarantined_ambiguous_count ?? 0}</b> quarantined &middot; <b>${rec.active_reviewable_count || 164}</b> clean active reviewable candidates. Persistent regression check: <code>${escapeHtml(rec.regression_check || "filter_code/test_candidate_reconciliation.py")}</code> &middot; <a href="data/historical_exclusions.json" target="_blank" rel="noopener">Download full historical_exclusions.json &nearr;</a></div>
+        <div><b>Reconciled Outcome:</b> <b>${excls.length}</b> excluded entities (<b>${nIns}</b> previously removed Insulins + <b>${nLow}</b> low-priority DKPs${nCur ? ` + <b>${nCur}</b> curator-rejected candidates` : ""}) &middot; <b>${rec.merged_into_atlas_count || 0}</b> merged into Confirmed Atlas (<b>${rec.merged_into_atlas_graphs || 0}</b> new graphs) &middot; <b>${rec.quarantined_ambiguous_count ?? 0}</b> quarantined &middot; <b>${rec.active_reviewable_count || 88}</b> remaining active candidates. Persistent regression check: <code>${escapeHtml(rec.regression_check || "filter_code/test_candidate_reconciliation.py")}</code> &middot; <a href="data/historical_exclusions.json" target="_blank" rel="noopener">Download full historical_exclusions.json &nearr;</a></div>
       `;
     }
     if ($("excl-results-count")) {
@@ -5058,8 +5069,8 @@
 
     // Heavy atoms dual inputs & dual slider
     const syncHa = (minV, maxV) => {
-      let lo = Math.max(0, Math.min(256, Number(minV) || 0));
-      let hi = Math.max(0, Math.min(256, maxV === "" ? 256 : Number(maxV)));
+      let lo = Math.max(0, Math.min(HA_LIMIT, Number(minV) || 0));
+      let hi = Math.max(0, Math.min(HA_LIMIT, maxV === "" ? HA_LIMIT : Number(maxV)));
       if (lo > hi) [lo, hi] = [hi, lo];
       state.haMin = lo;
       state.haMax = hi;
@@ -5632,7 +5643,7 @@
         $("ha-slider-min").value = String(state.haMin);
       }
       if (params.has("ha_max")) {
-        state.haMax = Number(params.get("ha_max")) || 256;
+        state.haMax = Number(params.get("ha_max")) || HA_LIMIT;
         $("ha-max").value = String(state.haMax);
         $("ha-slider-max").value = String(state.haMax);
       }

@@ -26,12 +26,12 @@
         </div>
         <div>
           <h1>PDB Cyclic Peptide Atlas</h1>
-          <p class="subtitle">Comprehensive Vilya-aligned catalog of cyclic &amp; macrocyclic peptides from PDB (&le; 256 heavy atoms), grouped by 2D molecular graph with interactive 3D coordinates</p>
+          <p class="subtitle">Comprehensive Vilya-aligned catalog of cyclic &amp; macrocyclic peptides from PDB (&le; 512 heavy atoms), grouped by 2D molecular graph with interactive 3D coordinates</p>
         </div>
       </div>
       <div class="topbar-actions">
         <button id="btn-newly-suspected" class="btn btn-suspected" type="button" title="One-click filter: show all confirmed atlas entries with newly suspected structural/data issues across any PDB, AU copy, or NMR model (read-only diagnostic)">All Newly Suspected (<span id="newly-suspected-count">992</span>)</button>
-        <button id="btn-corpus-workspace" class="btn btn-candidates" type="button" title="Open separate Candidate Entries Review (reconciled non-atlas PDBs with interactive 2D/3D views) and Corpus-Wide PDB Term &amp; Synonym Coverage Audit (263,763 mmCIFs)">Candidate Review (<span id="candidate-total-count">164</span>) &amp; Term Audit</button>
+        <button id="btn-corpus-workspace" class="btn btn-candidates" type="button" title="Open separate Candidate Entries Review (reconciled non-atlas PDBs with interactive 2D/3D views) and Corpus-Wide PDB Term &amp; Synonym Coverage Audit (263,763 mmCIFs)">Candidate Review (<span id="candidate-total-count">88</span>) &amp; Term Audit</button>
         <button id="btn-inspect-mode" class="btn btn-inspect" type="button" title="Toggle Inspection Mode: bold macrocycle ring highlight, larger 2D cards, diagnostic badges, and K/R/U triage shortcuts">Inspection Mode: OFF</button>
         <button id="btn-bold-ring" class="btn btn-outline" type="button" title="Emphasize macrocycle ring in 2D and 3D">Bold Ring: OFF</button>
         <button id="btn-methodology" class="btn btn-outline" type="button">Methodology &amp; Code</button>
@@ -81,7 +81,8 @@
       <div class="filter-block">
         <span class="filter-label">Quick Presets</span>
         <div class="preset-chips" id="preset-chips">
-          <button class="chip" data-preset="all" type="button">All (&le;256 HA)</button>
+          <button class="chip" data-preset="all" type="button">All (&le;512 HA)</button>
+          <button class="chip" data-preset="ha_le256" type="button">&le;256 HA</button>
           <button class="chip chip-suspected" data-preset="newly_suspected" type="button" title="All confirmed atlas entries with newly suspected structural/data issues across any PDB, AU copy, or NMR model">All Newly Suspected</button>
           <button class="chip" data-preset="ha_le96" type="button">&le;96 Heavy atoms</button>
           <button class="chip" data-preset="vilya_riptides" type="button">Vilya Riptides-like</button>
@@ -104,7 +105,7 @@
         <div class="audit-subfilter">
           <label class="subfilter-label" for="audit-status-select">Finding Status</label>
           <select id="audit-status-select">
-            <option value="all">All Atlas Entries (3,022)</option>
+            <option value="all">All Atlas Entries (3,086)</option>
             <option value="new">All Newly Suspected Entries (992)</option>
             <option value="existing">Existing Annotations Only (484)</option>
             <option value="any_finding">Any Audit Finding (1,126)</option>
@@ -154,25 +155,25 @@
       <div class="filter-block highlight-block">
         <div class="label-row">
           <span class="filter-label">Heavy Atoms (HA)</span>
-          <span class="range-readout" id="ha-readout">12 – 256</span>
+          <span class="range-readout" id="ha-readout">0 – 512</span>
         </div>
         <div class="dual-inputs">
-          <input id="ha-min" type="number" min="0" max="256" value="0" aria-label="Minimum heavy atoms" />
+          <input id="ha-min" type="number" min="0" max="512" value="0" aria-label="Minimum heavy atoms" />
           <span class="dash">–</span>
-          <input id="ha-max" type="number" min="0" max="256" value="256" aria-label="Maximum heavy atoms" />
+          <input id="ha-max" type="number" min="0" max="512" value="512" aria-label="Maximum heavy atoms" />
         </div>
         <div class="dual-slider-wrap">
           <div class="slider-track"></div>
           <div class="slider-fill" id="ha-slider-fill"></div>
-          <input id="ha-slider-min" type="range" min="0" max="256" value="0" />
-          <input id="ha-slider-max" type="range" min="0" max="256" value="256" />
+          <input id="ha-slider-min" type="range" min="0" max="512" value="0" />
+          <input id="ha-slider-max" type="range" min="0" max="512" value="512" />
         </div>
         <div class="mini-chips">
-          <button class="mini-chip" data-ha="12,40" type="button">&le;40</button>
-          <button class="mini-chip" data-ha="40,60" type="button">40–60</button>
-          <button class="mini-chip" data-ha="60,100" type="button">60–100</button>
+          <button class="mini-chip" data-ha="0,40" type="button">&le;40</button>
+          <button class="mini-chip" data-ha="40,100" type="button">40–100</button>
           <button class="mini-chip" data-ha="100,160" type="button">100–160</button>
           <button class="mini-chip" data-ha="160,256" type="button">160–256</button>
+          <button class="mini-chip" data-ha="257,512" type="button">&gt;256</button>
         </div>
         <div class="histogram" id="ha-histogram" title="Heavy atom distribution of matching 2D graphs"></div>
       </div>
@@ -387,17 +388,17 @@
           <span class="badge badge-candidates-sep">SEPARATE FROM CONFIRMED ATLAS</span>
           <h2>Corpus-Wide PDB Term Coverage Audit &amp; Candidate Entry Review</h2>
         </div>
-        <p id="corpus-ws-subtitle" class="corpus-ws-sub">Full-archive scan of 263,763 / 263,763 PDB mmCIFs (0 failed/skipped) + 52,302 wwPDB CCD definitions + 5,911 3D-inspected non-atlas candidates. Candidate entries are kept strictly separate from the 3,022 confirmed atlas 2D graphs.</p>
+        <p id="corpus-ws-subtitle" class="corpus-ws-sub">Full-archive scan of 263,763 / 263,763 PDB mmCIFs (0 failed/skipped) + 52,302 wwPDB CCD definitions + 5,911 3D-inspected non-atlas candidates. Remaining candidate entries are kept strictly separate from the 3,086 confirmed atlas 2D graphs.</p>
       </div>
       <div class="corpus-ws-actions">
         <div class="segmented segmented-4" id="corpus-ws-tabs">
-          <button class="seg-btn active" data-wstab="candidates" type="button">Active Candidates (<span id="ws-cand-tab-count">164</span>)</button>
+          <button class="seg-btn active" data-wstab="candidates" type="button">Active Candidates (<span id="ws-cand-tab-count">88</span>)</button>
           <button class="seg-btn" data-wstab="quarantined" type="button">Quarantined / Ambiguous (<span id="ws-quar-tab-count">0</span>)</button>
-          <button class="seg-btn" data-wstab="excluded" type="button">Historical Exclusions (<span id="ws-excl-tab-count">58</span>)</button>
+          <button class="seg-btn" data-wstab="excluded" type="button">Historical Exclusions (<span id="ws-excl-tab-count">59</span>)</button>
           <button class="seg-btn" data-wstab="terms" type="button">Evidenced Terms &amp; Confounders (40)</button>
         </div>
         <button id="btn-export-cand-reviews" class="btn btn-outline" type="button" title="Export your candidate Approve/Defer/Reject verdicts as JSON">Export Candidate Verdicts (<span id="cand-review-count">0</span>)</button>
-        <button id="btn-back-to-atlas" class="btn btn-primary" type="button">&larr; Back to Confirmed Atlas (3,022)</button>
+        <button id="btn-back-to-atlas" class="btn btn-primary" type="button">&larr; Back to Confirmed Atlas (3,086)</button>
       </div>
     </div>
 
@@ -406,13 +407,12 @@
     <!-- Tab 1: Separate Candidate Entries -->
     <div id="ws-panel-candidates" class="ws-panel">
       <div class="ws-toolbar">
-        <input id="cand-search-input" type="search" placeholder="Search candidate PDB ID (3F58, 1NM6, 6CG4, 9JQG), title, sequence, raw term..." />
+        <input id="cand-search-input" type="search" placeholder="Search candidate PDB ID, title, sequence, raw term..." />
         <select id="cand-cat-select">
-          <option value="all">All Candidate Categories (164)</option>
+          <option value="all">All Candidate Categories (88)</option>
         </select>
         <select id="cand-prio-select">
           <option value="all">All Priorities</option>
-          <option value="high">High Priority (&le;256 HA gapped / macrolactam / multimer)</option>
           <option value="medium">Medium Priority (Symmetry / 257–340 HA boundary)</option>
         </select>
         <select id="cand-term-select">
@@ -511,7 +511,7 @@
       <div id="excl-summary-strip" class="excl-summary-strip"></div>
       <div class="ws-toolbar">
         <span class="badge-excluded">READ-ONLY &mdash; HISTORICALLY REMOVED ENTITIES</span>
-        <span id="excl-results-count" class="results-summary" style="flex:1">58 excluded entities (9 historically removed Insulins + 33 low-priority DKPs + 16 curator-rejected candidates; read-only 2D/3D inspection preserved).</span>
+        <span id="excl-results-count" class="results-summary" style="flex:1">59 excluded entities (9 historically removed Insulins + 33 low-priority DKPs + 17 curator-rejected candidates including 6RK9; read-only 2D/3D inspection preserved).</span>
         <div class="view-toggle">
           <button id="btn-excl-grid" class="icon-btn active" title="Card grid view with 2D molecular graphs" type="button">Grid</button>
           <button id="btn-excl-table" class="icon-btn" title="Compact table view" type="button">Table</button>
@@ -833,6 +833,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=20261207-1422"></script>
+  <script src="app.js?v=20261207-1445"></script>
 </body>
 </html>
