@@ -642,6 +642,37 @@ input:focus, select:focus { outline: none; border-color: var(--blue); }
 .page-btn:hover:not(:disabled) { border-color: var(--blue); color: var(--blue); }
 .page-btn.active { background: #0284c7; border-color: #0284c7; color: #fff; font-weight: 600; }
 .page-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.page-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 8px;
+  padding-left: 10px;
+  border-left: 1px solid var(--border);
+}
+.page-jump-label,
+.page-jump-total {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+.page-jump-input {
+  width: 58px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 7px;
+  font-size: 0.8rem;
+  font-family: "JetBrains Mono", monospace;
+  text-align: center;
+}
+.page-jump-input:focus {
+  outline: none;
+  border-color: var(--blue);
+}
+.page-jump-btn {
+  padding: 5px 10px;
+}
 
 /* Modal */
 .modal {

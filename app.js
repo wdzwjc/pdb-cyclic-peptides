@@ -1377,16 +1377,39 @@
       prev = p;
     }
     btns.push(`<button class="page-btn" data-p="${cur + 1}" ${cur >= totalPages ? "disabled" : ""}>Next &rarr;</button>`);
+    btns.push(
+      `<form class="page-jump" aria-label="Jump to page">` +
+        `<span class="page-jump-label">Go to</span>` +
+        `<input class="page-jump-input" type="number" min="1" max="${totalPages}" value="${cur}" inputmode="numeric" aria-label="Page number (1 to ${totalPages})" />` +
+        `<span class="page-jump-total">/ ${totalPages}</span>` +
+        `<button class="page-btn page-jump-btn" type="submit">Go</button>` +
+      `</form>`
+    );
     el.innerHTML = btns.join("");
 
-    for (const b of el.querySelectorAll(".page-btn")) {
-      b.addEventListener("click", () => {
-        const target = Number(b.dataset.p);
-        if (target >= 1 && target <= totalPages && target !== state.page) {
-          state.page = target;
-          renderPage();
-          window.scrollTo({ top: 0, behavior: "smooth" });
-        }
+    const goToPage = (raw) => {
+      const n = parseInt(String(raw), 10);
+      if (!Number.isFinite(n)) return;
+      const target = Math.max(1, Math.min(totalPages, n));
+      if (target !== state.page) {
+        state.page = target;
+        renderPage();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+    };
+
+    for (const b of el.querySelectorAll(".page-btn[data-p]")) {
+      b.addEventListener("click", () => goToPage(b.dataset.p));
+    }
+    const jumpForm = el.querySelector(".page-jump");
+    const jumpInput = el.querySelector(".page-jump-input");
+    if (jumpInput) {
+      jumpInput.addEventListener("focus", () => jumpInput.select());
+    }
+    if (jumpForm && jumpInput) {
+      jumpForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        goToPage(jumpInput.value);
       });
     }
   }
@@ -4372,15 +4395,37 @@
       prev = p;
     }
     btns.push(`<button class="page-btn" data-cp="${cur + 1}" ${cur >= totalPages ? "disabled" : ""}>Next &rarr;</button>`);
+    btns.push(
+      `<form class="page-jump" aria-label="Jump to candidate page">` +
+        `<span class="page-jump-label">Go to</span>` +
+        `<input class="page-jump-input" type="number" min="1" max="${totalPages}" value="${cur}" inputmode="numeric" aria-label="Page number (1 to ${totalPages})" />` +
+        `<span class="page-jump-total">/ ${totalPages}</span>` +
+        `<button class="page-btn page-jump-btn" type="submit">Go</button>` +
+      `</form>`
+    );
     el.innerHTML = btns.join("");
-    for (const b of el.querySelectorAll(".page-btn")) {
-      b.addEventListener("click", () => {
-        const target = Number(b.dataset.cp);
-        if (target >= 1 && target <= totalPages && target !== state.candPage) {
-          state.candPage = target;
-          renderCandidatesWorkspace();
-          window.scrollTo({ top: 0, behavior: "smooth" });
-        }
+    const goToCandPage = (raw) => {
+      const n = parseInt(String(raw), 10);
+      if (!Number.isFinite(n)) return;
+      const target = Math.max(1, Math.min(totalPages, n));
+      if (target !== state.candPage) {
+        state.candPage = target;
+        renderCandidatesWorkspace();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+    };
+    for (const b of el.querySelectorAll(".page-btn[data-cp]")) {
+      b.addEventListener("click", () => goToCandPage(b.dataset.cp));
+    }
+    const jumpForm = el.querySelector(".page-jump");
+    const jumpInput = el.querySelector(".page-jump-input");
+    if (jumpInput) {
+      jumpInput.addEventListener("focus", () => jumpInput.select());
+    }
+    if (jumpForm && jumpInput) {
+      jumpForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        goToCandPage(jumpInput.value);
       });
     }
   }
