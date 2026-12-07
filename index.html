@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261207-1305" />
+  <link rel="stylesheet" href="styles.css?v=20261207-1326" />
   <script src="https://3dmol.org/build/3Dmol-min.js"></script>
 </head>
 <body>
@@ -507,10 +507,19 @@
       </div>
     </div>
 
-    <!-- Tab 3: Historical Exclusions Ledger (Read-Only Provenance) -->
+    <!-- Tab 3: Historical Exclusions Ledger (Read-Only Provenance, Interactive 2D/3D Included) -->
     <div id="ws-panel-excluded" class="ws-panel hidden">
       <div id="excl-summary-strip" class="excl-summary-strip"></div>
-      <div class="table-wrap">
+      <div class="ws-toolbar">
+        <span class="badge-excluded">READ-ONLY &mdash; HISTORICALLY REMOVED ENTITIES</span>
+        <span id="excl-results-count" class="results-summary" style="flex:1">9 previously removed Insulin entities excluded from active candidate review (read-only 2D/3D inspection preserved).</span>
+        <div class="view-toggle">
+          <button id="btn-excl-grid" class="icon-btn active" title="Card grid view with 2D molecular graphs" type="button">Grid</button>
+          <button id="btn-excl-table" class="icon-btn" title="Compact table view" type="button">Table</button>
+        </div>
+      </div>
+      <div id="excl-cards-grid" class="cards-grid"></div>
+      <div id="excl-table-wrap" class="table-wrap hidden">
         <table class="data-table cand-table">
           <thead>
             <tr>
@@ -825,6 +834,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=20261207-1316"></script>
+  <script src="app.js?v=20261207-1326"></script>
 </body>
 </html>

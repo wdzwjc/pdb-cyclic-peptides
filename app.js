@@ -93,6 +93,8 @@
     candRenderSeq: 0,
     quarViewMode: "grid",     // grid | table
     quarRenderSeq: 0,
+    exclViewMode: "grid",     // grid | table
+    exclRenderSeq: 0,
     candSvgCache: new Map(),  // chunkId -> { pdb_id: svgStr }
     candSvgInFlight: new Map(),
     termSearch: "",
@@ -3022,6 +3024,10 @@
         if (cd.quarantine_info) {
           rows.push(`<div class="cand-disclosure-row"><b>Quarantine Reason (${escapeHtml(cd.quarantine_info.code)}):</b> ${escapeHtml(cd.quarantine_info.reason)}</div>`);
         }
+        if (cd.exclusion_info) {
+          const ei = cd.exclusion_info;
+          rows.push(`<div class="cand-disclosure-row"><b>Historical Exclusion (Read-Only Rejection, NOT Merge):</b> Matched <code>${escapeHtml((ei.matched_historical_ids || []).join(", "))}</code> (Ref PDBs: <code>${escapeHtml((ei.matched_historical_pdbs || []).join(", "))}</code>, commit <code>${escapeHtml(ei.matched_commit || "")}</code>). ${escapeHtml(ei.match_evidence || "")}. ${escapeHtml(ei.exclusion_rationale || "")}</div>`);
+        }
         if (Array.isArray(cd.extra_disclosures)) {
           for (const ed of cd.extra_disclosures) {
             rows.push(`<div class="cand-disclosure-row"><b>Structural Disclosure:</b> ${escapeHtml(ed)}</div>`);
@@ -3720,17 +3726,23 @@
     }
 
     const isQuar = cd.reconciliation_status === "quarantined_ambiguous";
+    const isExcl = cd.reconciliation_status === "excluded_previously_removed" || listKind === "excluded";
     const defIdx = cd.default_copy_idx ?? 0;
     const defCp = cd.copies[defIdx] || cd.copies[0];
     const catMeta = (state.corpusAudit && state.corpusAudit.candidate_category_meta) || {};
     const cm = catMeta[cd.category] || { label: cd.category, desc: "" };
 
-    // Banner clearly separating candidate from confirmed atlas
+    if ($("modal-cand-triage")) $("modal-cand-triage").classList.toggle("hidden", isExcl);
+
+    // Banner clearly separating candidate / quarantined / excluded from confirmed atlas
     const banner = $("modal-cand-banner");
     if (banner) {
       banner.classList.remove("hidden");
       banner.classList.toggle("is-quarantined", isQuar);
-      banner.innerHTML = isQuar
+      banner.classList.toggle("is-excluded", isExcl);
+      banner.innerHTML = isExcl
+        ? `<span><b>HISTORICAL EXCLUSION (READ-ONLY) — PREVIOUSLY REMOVED FROM ATLAS</b> &middot; Matched <b>${escapeHtml(((cd.exclusion_info && cd.exclusion_info.matched_historical_ids) || []).join(", "))}</b> (commit ${escapeHtml((cd.exclusion_info && cd.exclusion_info.matched_commit) || "")}).</span><span>Read-only provenance view &middot; Excluded from active candidates &amp; atlas</span>`
+        : isQuar
         ? `<span><b>QUARANTINED CANDIDATE — SEPARATE FROM CONFIRMED ATLAS &amp; ACTIVE REVIEW</b> &middot; Held out for separate review (${escapeHtml((cd.quarantine_info && cd.quarantine_info.code) || "ambiguous")}).</span><span>Exact deposited coordinates &middot; Never invents closed rings</span>`
         : `<span><b>CANDIDATE FOR REVIEW — SEPARATE FROM CONFIRMED ATLAS</b> &middot; Category: <b>${escapeHtml(cm.label)}</b> (priority: ${escapeHtml(cd.priority)})</span><span>Exact deposited coordinates &middot; Never invents closed rings</span>`;
     }
@@ -3800,12 +3812,16 @@
     $("modal-old-id").classList.add("hidden");
 
     const confB = $("modal-conf-badge");
-    confB.textContent = isQuar ? "Quarantined Candidate" : `Candidate · ${cm.label}`;
-    confB.className = `badge ${isQuar ? "badge-quarantined" : "badge-candidates-sep"}`;
+    confB.textContent = isExcl
+      ? "Excluded (Historical Rejection)"
+      : isQuar
+      ? "Quarantined Candidate"
+      : `Candidate · ${cm.label}`;
+    confB.className = `badge ${isExcl ? "badge-excluded" : isQuar ? "badge-quarantined" : "badge-candidates-sep"}`;
 
     const canB = $("modal-canon-badge");
-    canB.textContent = `${cd.priority.toUpperCase()} priority`;
-    canB.className = `badge ${cd.priority === "high" ? "badge-warn-amber" : "badge-neutral"}`;
+    canB.textContent = isExcl ? "READ-ONLY" : `${cd.priority.toUpperCase()} priority`;
+    canB.className = `badge ${isExcl ? "badge-removed" : cd.priority === "high" ? "badge-warn-amber" : "badge-neutral"}`;
     $("modal-vilya-badge").classList.add("hidden");
 
     const tgtEl = $("modal-target-badges");
@@ -4598,13 +4614,54 @@
     }
   }
 
+  function buildExcludedCardHtml(e, catMeta) {
+    const cm = catMeta[e.original_category] || { label: e.original_category };
+    const cachedChunk = e.sc != null ? state.candSvgCache.get(e.sc) : null;
+    const svgHtml = cachedChunk && cachedChunk[e.pdb_id]
+      ? cachedChunk[e.pdb_id]
+      : `<span class="svg-placeholder">Rendering 2D graph...</span>`;
+    const matchedIds = (e.matched_historical_ids || []).join(", ");
+    const matchedPdbs = (e.matched_historical_pdbs || []).join(", ");
+    return `
+      <article class="cp-card card-excluded" data-excl-card="${escapeHtml(e.pdb_id)}">
+        <div class="card-top">
+          <span class="card-id">${escapeHtml(e.pdb_id)}${e.chain ? ` <small style="color:#94a3b8">Ch ${escapeHtml(e.chain)}</small>` : ""}</span>
+          <div class="card-badges"><span class="badge-excluded">EXCLUDED</span></div>
+        </div>
+        <div class="card-svg" id="excl-svg-${escapeHtml(e.pdb_id)}">${svgHtml}</div>
+        <div class="card-body">
+          <div class="cand-card-cat" title="${escapeHtml(cm.desc || cm.label)}">Orig: ${escapeHtml(cm.label)}</div>
+          <div class="card-name" title="${escapeHtml(e.title || "")}">${escapeHtml(e.title || "—")}</div>
+          <div class="card-diag-row">
+            <span class="badge-cand-disc">Matched ${escapeHtml(matchedIds || "—")}</span>
+            ${matchedPdbs ? `<span class="badge-cand-disc">Ref ${escapeHtml(matchedPdbs)}</span>` : ""}
+            ${e.matched_commit ? `<span class="badge-cand-disc">${escapeHtml(e.matched_commit)}</span>` : ""}
+          </div>
+          <div class="metrics-row">
+            <span class="metric-pill">HA <b>${e.n_heavy != null ? e.n_heavy : "—"}</b></span>
+            <span class="metric-pill">Ring <b>${e.max_ring != null ? e.max_ring : "—"}</b></span>
+            <span class="metric-pill">Copies <b>${e.n_copies || 1}</b></span>
+            <span class="metric-pill">Models <b>${e.n_models || 1}</b></span>
+          </div>
+          <div class="cand-card-readonly-foot">
+            <span>Rejection (read-only)</span>
+            <span style="color:var(--text-muted)">Click to inspect 2D/3D</span>
+          </div>
+        </div>
+      </article>
+    `;
+  }
+
   async function renderExcludedWorkspace() {
     const tbody = $("excl-tbody");
+    const grid = $("excl-cards-grid");
+    const tableWrap = $("excl-table-wrap");
     const strip = $("excl-summary-strip");
-    if (!tbody || !state.corpusAudit) return;
+    if (!tbody || !grid || !state.corpusAudit) return;
     const excls = state.corpusAudit.excluded_historical_matches || [];
     const rec = state.corpusAudit.reconciliation || {};
     const catMeta = state.corpusAudit.candidate_category_meta || {};
+    const exclIds = excls.map((e) => e.pdb_id);
 
     let ledger = state.historicalExclusions;
     if (!ledger) {
@@ -4620,14 +4677,46 @@
       `;
     }
 
+    const isGrid = state.exclViewMode === "grid";
+    grid.classList.toggle("hidden", !isGrid);
+    if (tableWrap) tableWrap.classList.toggle("hidden", isGrid);
+    if ($("btn-excl-grid")) $("btn-excl-grid").classList.toggle("active", isGrid);
+    if ($("btn-excl-table")) $("btn-excl-table").classList.toggle("active", !isGrid);
+
+    const renderSeq = ++state.exclRenderSeq;
+
+    if (isGrid) {
+      grid.innerHTML = excls.map((e) => buildExcludedCardHtml(e, catMeta)).join("");
+      for (const card of grid.querySelectorAll("[data-excl-card]")) {
+        card.addEventListener("click", () => {
+          state.candidateListContext = exclIds;
+          openCandidateDetailModal(card.dataset.exclCard, "excluded");
+        });
+      }
+      const neededChunks = [...new Set(excls.map((e) => e.sc).filter((x) => x != null))];
+      await Promise.all(neededChunks.map((cid) => loadCandSvgChunk(cid)));
+      if (renderSeq !== state.exclRenderSeq) return;
+      for (const e of excls) {
+        const box = document.getElementById(`excl-svg-${e.pdb_id}`);
+        if (!box) continue;
+        const chunk = e.sc != null ? state.candSvgCache.get(e.sc) : null;
+        const svg = chunk && chunk[e.pdb_id];
+        if (svg) box.innerHTML = svg;
+        else box.innerHTML = `<span class="svg-placeholder">2D preview unavailable</span>`;
+      }
+      return;
+    }
+
     tbody.innerHTML = excls
       .map((e) => {
         const cm = catMeta[e.original_category] || { label: e.original_category };
         return `
           <tr>
             <td style="white-space:nowrap">
-              <a href="https://www.rcsb.org/structure/${escapeHtml(e.pdb_id)}" target="_blank" rel="noopener"><b style="font-family:'JetBrains Mono',monospace;font-size:0.88rem">${escapeHtml(e.pdb_id)}</b></a>
+              <div><b style="font-family:'JetBrains Mono',monospace;font-size:0.88rem;color:#fca5a5">${escapeHtml(e.pdb_id)}</b></div>
               <div style="font-family:'JetBrains Mono',monospace;font-size:0.69rem;color:var(--text-muted)">Ch ${escapeHtml(e.chain || "")} &middot; ${e.n_heavy} HA &middot; ring ${e.max_ring}</div>
+              ${e.has_2d3d ? `<div><button class="btn-inspect-2d3d" data-excl-open="${escapeHtml(e.pdb_id)}" type="button">Inspect 2D / 3D</button></div>` : ""}
+              <div style="margin-top:4px"><a href="https://www.rcsb.org/structure/${escapeHtml(e.pdb_id)}" target="_blank" rel="noopener" style="font-size:0.68rem;color:var(--text-muted)">RCSB Entry &nearr;</a></div>
             </td>
             <td style="font-size:0.75rem">${escapeHtml(cm.label)}</td>
             <td style="max-width:290px">
@@ -4648,6 +4737,13 @@
         `;
       })
       .join("");
+
+    for (const b of tbody.querySelectorAll("[data-excl-open]")) {
+      b.addEventListener("click", () => {
+        state.candidateListContext = exclIds;
+        openCandidateDetailModal(b.dataset.exclOpen, "excluded");
+      });
+    }
   }
 
   function renderTermAuditWorkspace() {
@@ -4912,6 +5008,18 @@
       $("btn-quar-table").addEventListener("click", () => {
         state.quarViewMode = "table";
         renderQuarantinedWorkspace();
+      });
+    }
+    if ($("btn-excl-grid")) {
+      $("btn-excl-grid").addEventListener("click", () => {
+        state.exclViewMode = "grid";
+        renderExcludedWorkspace();
+      });
+    }
+    if ($("btn-excl-table")) {
+      $("btn-excl-table").addEventListener("click", () => {
+        state.exclViewMode = "table";
+        renderExcludedWorkspace();
       });
     }
     if ($("term-audit-search")) {

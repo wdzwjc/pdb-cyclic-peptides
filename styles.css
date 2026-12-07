@@ -181,6 +181,18 @@ body.inspect-mode .card-triage-row {
 .card-verdict-keep, .card-verdict-approve { border-color: rgba(52, 211, 153, 0.65) !important; }
 .card-verdict-remove, .card-verdict-reject { border-color: rgba(248, 113, 113, 0.75) !important; opacity: 0.85; }
 .card-verdict-unsure, .card-verdict-defer { border-color: rgba(251, 191, 36, 0.7) !important; }
+.card-excluded { border-color: rgba(248, 113, 113, 0.55) !important; }
+.cand-card-readonly-foot {
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  margin-top: auto;
+  font-size: 0.69rem;
+  color: #fca5a5;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
 .cand-card-triage-row {
   display: flex;
   gap: 5px;
@@ -1974,6 +1986,11 @@ input:focus, select:focus { outline: none; border-color: var(--blue); }
   background: linear-gradient(90deg, rgba(217, 119, 6, 0.30) 0%, rgba(180, 83, 9, 0.22) 100%);
   border-bottom-color: rgba(245, 158, 11, 0.6);
   color: #fef3c7;
+}
+.cand-modal-banner.is-excluded {
+  background: linear-gradient(90deg, rgba(185, 28, 28, 0.34) 0%, rgba(153, 27, 27, 0.24) 100%);
+  border-bottom-color: rgba(248, 113, 113, 0.65);
+  color: #fecaca;
 }
 .cand-modal-disclosures {
   margin-top: 8px;

@@ -77,7 +77,11 @@ def main() -> None:
     for old in CAND_DIR.glob("svg_chunk_*.json"):
         old.unlink()
 
-    all_entries = list(ca.get("candidates", [])) + list(ca.get("quarantined_ambiguous", []))
+    all_entries = (
+        list(ca.get("candidates", []))
+        + list(ca.get("quarantined_ambiguous", []))
+        + [e for e in ca.get("excluded_historical_matches", []) if e.get("detail_file")]
+    )
     chunks: dict[int, dict[str, str]] = {}
     total_raw = 0
     total_opt = 0
