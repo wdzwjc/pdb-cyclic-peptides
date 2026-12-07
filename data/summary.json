@@ -148,8 +148,8 @@
     "deposited_copies_audited": 6745,
     "conformers_audited": 25312,
     "skipped_or_failed": 0,
-    "newly_suspected_graphs": 992,
-    "newly_suspected_findings": 3329,
+    "newly_suspected_graphs": 178,
+    "newly_suspected_findings": 609,
     "existing_annotation_findings": 608
   },
   "corpus_term_audit": {
