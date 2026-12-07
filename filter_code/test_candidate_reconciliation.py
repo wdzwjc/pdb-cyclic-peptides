@@ -169,6 +169,17 @@ def main() -> int:
             for ar in (sc.get("atlas_related") or [])
         ):
             errors.append(f"Reconstructed symmetry CP {spdb} missing exact_2d_graph_in_confirmed_atlas link to {exp_atlas}")
+        if spdb == "6UGB":
+            for ci, scp in enumerate(sdet["copies"]):
+                mets = scp.get("metals") or []
+                n_zn = sum(1 for m in mets if m.get("el") == "Zn")
+                n_na = sum(1 for m in mets if m.get("el") == "Na")
+                if n_zn != 3 or n_na != 2:
+                    errors.append(f"6UGB copy {ci} expected 3 Zn + 2 Na symmetry-expanded metals, got Zn={n_zn}, Na={n_na}")
+                for m in mets:
+                    for a_ser, dist in (m.get("coords") or []):
+                        if not (1 <= a_ser <= scp["n_heavy"]) or dist > 2.85:
+                            errors.append(f"6UGB copy {ci} invalid metal donor {a_ser} ({dist} Å)")
 
     # Verify 5LXM keeps only the 138 HA cyclic-peptide fragment with missing-res, >256 HA whole-chain, & bad-for-training labels
     c5 = act_by_pdb.get("5LXM")

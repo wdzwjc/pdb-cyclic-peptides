@@ -4185,6 +4185,7 @@
 
     const diagPills = [];
     if (c.bad_for_training) diagPills.push(`<span class="badge-training-bad" title="${escapeHtml(c.training_flag_reason || "Flagged bad for training")}">${escapeHtml(c.training_flag_label || "bad for training")}</span>`);
+    if (Array.isArray(c.metals) && c.metals.length > 0) diagPills.push(`<span class="badge-metal" title="Non-covalent coordinated virtual metal ion(s) rendered in 3D (not part of the 2D covalent graph)">+Virtual ${escapeHtml(c.metals.join(", "))}</span>`);
     if (c.whole_over_256_ha) diagPills.push(`<span class="badge-cand-disc" title="Full deposited chain is over 256 HA as a whole (${escapeHtml(String(c.whole_chain_modeled_ha || ">256"))} modeled HA + unmodeled residues); only the cyclic-peptide fragment is shown">Whole chain &gt;256 HA</span>`);
     if ((c.n_frags || 1) > 1) diagPills.push(`<span class="badge-cand-disc">${c.n_frags} frags (open)</span>`);
     if (c.has_missing_disclosure) diagPills.push(`<span class="badge-cand-disc">Missing res/atoms</span>`);
@@ -4445,6 +4446,7 @@
           : "";
         const discChips = [];
         if (c.bad_for_training) discChips.push(`<span class="badge-training-bad" title="${escapeHtml(c.training_flag_reason || "Flagged bad for training")}">${escapeHtml(c.training_flag_label || "bad for training")}</span>`);
+        if (Array.isArray(c.metals) && c.metals.length > 0) discChips.push(`<span class="badge-metal" title="Non-covalent coordinated virtual metal ion(s) rendered in 3D (not part of the 2D covalent graph)">+Virtual ${escapeHtml(c.metals.join(", "))}</span>`);
         if (c.whole_over_256_ha) discChips.push(`<span class="badge-cand-disc" title="Full deposited chain is over 256 HA as a whole (${escapeHtml(String(c.whole_chain_modeled_ha || ">256"))} modeled HA + unmodeled residues); only the cyclic-peptide fragment is shown">Whole chain &gt;256 HA</span>`);
         if ((c.n_frags || 1) > 1) discChips.push(`<span class="badge-cand-disc">${c.n_frags} frags (open)</span>`);
         if (c.has_missing_disclosure) discChips.push(`<span class="badge-cand-disc">Missing res/atoms</span>`);

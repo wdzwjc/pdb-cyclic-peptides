@@ -30,6 +30,7 @@ CAND_DIR = DATA_DIR / "candidates"
 
 sys.path.insert(0, str(BASE_DIR))
 from build_candidates_2d3d_site import generate_2d_svg_and_a2d  # noqa: E402
+from fix_multichain_metals import find_symmetry_metals_for_copy  # noqa: E402
 
 
 def flatten_a2d(a2d: Any) -> list[float]:
@@ -211,7 +212,7 @@ def build_multimer_copy_from_au(
             "n_outliers": n_stretched,
             "mean_bfactor": round(sum(bfacs) / len(bfacs), 2) if bfacs else base_cp.get("mean_bfactor"),
             "mean_occupancy": round(sum(occs) / len(occs), 3) if occs else 1.0,
-            "metals": list(base_cp.get("metals") or []),
+            "metals": find_symmetry_metals_for_copy(st, mb, cutoff=2.85),
             "has_receptor": bool(base_cp.get("has_receptor", False)),
             "binding_partners": list(base_cp.get("binding_partners") or []),
             "partner_chains": dict(base_cp.get("partner_chains") or {}),
