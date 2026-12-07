@@ -116,15 +116,22 @@ def main() -> int:
     if leaked:
         errors.append(f"Candidate PDBs leaked into confirmed atlas: {sorted(leaked)}")
 
-    # 4. Verify ZERO historically removed entities, ZERO low-priority DKP candidates, ZERO curator-rejected quarantined entries, & ZERO cofactor/buffer mis-targets
-    curator_rejected_quar = {"3O24", "4Y5T", "5BV0", "2WFU", "2WFV"}
+    # 4. Verify ZERO historically removed entities, ZERO low-priority DKP candidates, ZERO curator-rejected candidates, & ZERO cofactor/buffer mis-targets
+    curator_rejected_all = {
+        "3O24", "4Y5T", "5BV0", "2WFU", "2WFV", "1HOY", "6S7G", "8AN9",
+        "5UI7", "1E4X", "7AXP", "3F58", "5DXG", "8R8V", "8TOQ", "6T2E",
+    }
     for q in quarantined:
-        if q["pdb_id"] in curator_rejected_quar:
+        if q["pdb_id"] in curator_rejected_all:
             errors.append(f"Quarantined candidate {q['pdb_id']} was already curator-rejected and must remain in excluded_historical_matches")
     for c in active:
         pid = c["pdb_id"]
-        if pid in curator_rejected_quar:
+        if pid in curator_rejected_all:
             errors.append(f"Active candidate {pid} was already curator-rejected")
+        if pid == "7K2I" and c.get("max_ring") != 21:
+            errors.append(f"7K2I missing head-to-tail peptide bond fix (max_ring={c.get('max_ring')} != 21)")
+        if pid == "9EBE" and c.get("has_nb_close_contacts"):
+            errors.append("9EBE still has unbonded disulfide close contacts")
         if c.get("priority") == "low" or c.get("category") == "small_ring_dkp_6_to_8":
             errors.append(f"Active candidate {pid} is curator-removed low-priority DKP ({c.get('category')})")
         if pid in rem_pdbs:

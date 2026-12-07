@@ -4519,7 +4519,9 @@
     const renderSeq = ++state.quarRenderSeq;
 
     if (isGrid) {
-      grid.innerHTML = quars.map((c) => buildCandidateCardHtml(c, catMeta, "quarantined")).join("");
+      grid.innerHTML = quars.length
+        ? quars.map((c) => buildCandidateCardHtml(c, catMeta, "quarantined")).join("")
+        : `<div class="panel-note" style="padding:20px">0 quarantined / ambiguous items remaining (all previously quarantined items have been resolved into Historical Exclusions).</div>`;
       for (const card of grid.querySelectorAll("[data-cand-card]")) {
         card.addEventListener("click", (e) => {
           if (e.target.closest("[data-qverdict]") || e.target.closest("[data-jump-atlas]")) return;
@@ -4673,17 +4675,17 @@
       const lsum = (ledger && ledger.summary) || {};
       const nIns = rec.excluded_historical_insulin_count || 9;
       const nLow = rec.excluded_low_priority_dkp_count || 33;
-      const nQRej = rec.excluded_curator_rejected_quarantined_count || Math.max(0, excls.length - nIns - nLow);
+      const nCur = Math.max(0, excls.length - nIns - nLow);
       strip.innerHTML = `
         <div><b>Read-Only Historical Reconciliation Ledger:</b> Checked all <b>${rec.starting_candidates || 222}</b> starting candidates against <b>${lsum.total_rejected_events_absent_from_head || rec.historical_rejected_events_checked || 151}</b> historical rejection events (<b>${lsum.unique_rejected_gids || 138}</b> unique GIDs, <b>${lsum.unique_rejected_pdbs || 92}</b> unique PDBs across full git history &amp; review exports), cleanly distinguished from <b>${lsum.total_merged_or_remapped_events || rec.historical_merged_events_distinguished || 65}</b> historical ID merges/remaps (merges are NOT rejections).</div>
-        <div><b>Reconciled Outcome:</b> <b>${excls.length}</b> excluded entities (<b>${nIns}</b> previously removed Insulins + <b>${nLow}</b> curator-removed low-priority 6&ndash;8 atom DKPs${nQRej ? ` + <b>${nQRej}</b> curator-rejected quarantined entries` : ""}) &middot; <b>${rec.quarantined_ambiguous_count ?? 3}</b> ambiguous/non-candidate items quarantined separately &middot; <b>${rec.active_reviewable_count || 172}</b> clean active reviewable candidates. Persistent regression check: <code>${escapeHtml(rec.regression_check || "filter_code/test_candidate_reconciliation.py")}</code> &middot; <a href="data/historical_exclusions.json" target="_blank" rel="noopener">Download full historical_exclusions.json &nearr;</a></div>
+        <div><b>Reconciled Outcome:</b> <b>${excls.length}</b> excluded entities (<b>${nIns}</b> previously removed Insulins + <b>${nLow}</b> curator-removed low-priority 6&ndash;8 atom DKPs${nCur ? ` + <b>${nCur}</b> curator-rejected candidates` : ""}) &middot; <b>${rec.quarantined_ambiguous_count ?? 0}</b> quarantined &middot; <b>${rec.active_reviewable_count || 164}</b> clean active reviewable candidates. Persistent regression check: <code>${escapeHtml(rec.regression_check || "filter_code/test_candidate_reconciliation.py")}</code> &middot; <a href="data/historical_exclusions.json" target="_blank" rel="noopener">Download full historical_exclusions.json &nearr;</a></div>
       `;
     }
     if ($("excl-results-count")) {
       const nIns = rec.excluded_historical_insulin_count || 9;
       const nLow = rec.excluded_low_priority_dkp_count || 33;
-      const nQRej = rec.excluded_curator_rejected_quarantined_count || Math.max(0, excls.length - nIns - nLow);
-      $("excl-results-count").textContent = `${excls.length} excluded entities (${nIns} historically removed Insulins + ${nLow} curator-removed low-priority DKPs${nQRej ? ` + ${nQRej} curator-rejected quarantined entries` : ""}; read-only 2D/3D inspection preserved).`;
+      const nCur = Math.max(0, excls.length - nIns - nLow);
+      $("excl-results-count").textContent = `${excls.length} excluded entities (${nIns} historically removed Insulins + ${nLow} low-priority DKPs${nCur ? ` + ${nCur} curator-rejected candidates` : ""}; read-only 2D/3D inspection preserved).`;
     }
 
     const isGrid = state.exclViewMode === "grid";
