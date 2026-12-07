@@ -1279,6 +1279,44 @@ input:focus, select:focus { outline: none; border-color: var(--blue); }
   margin-left: 5px;
   white-space: nowrap;
 }
+.badge-nmr-ave-confirmed {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(168, 85, 247, 0.24);
+  color: #e9d5ff;
+  border: 1px solid rgba(192, 132, 252, 0.72);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.015em;
+  white-space: nowrap;
+}
+.badge-nmr-emb-model {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(234, 88, 12, 0.2);
+  color: #fed7aa;
+  border: 1px solid rgba(251, 146, 60, 0.62);
+  font-size: 0.66rem;
+  font-weight: 700;
+  margin-left: 4px;
+  white-space: nowrap;
+}
+.badge-nmr-companion-unv {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(148, 163, 184, 0.16);
+  color: #cbd5e1;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  font-size: 0.67rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
 .pdb-pill-avg {
   background: rgba(168, 85, 247, 0.14);
   color: #d8b4fe;

@@ -1192,9 +1192,14 @@
           .join("");
         const morePdbs =
           it.np > 4 ? `<span class="pdb-pill">+${it.np - 4}</span>` : "";
+        const allAvgConfirmed =
+          it.avg_pdbs && it.avg_pdbs.length > 0 &&
+          it.avg_pdbs.every((p) => (it.nmr_ave_pdbs || []).some((s) => s.startsWith(`${p} `)));
         const avgPdbsPill =
           it.avg_pdbs && it.avg_pdbs.length > 0
-            ? `<span class="pdb-pill pdb-pill-avg" title="Companion NMR average(s), not counted as separate structures: ${escapeHtml(it.avg_pdbs.join(", "))}">+${it.avg_pdbs.length} NMR avg</span>`
+            ? allAvgConfirmed
+              ? `<span class="pdb-pill pdb-pill-avg" title="Confirmed NMR average PDB(s), not counted as separate structures: ${escapeHtml(it.avg_pdbs.join(", "))}">+${it.avg_pdbs.length} NMR ave</span>`
+              : `<span class="pdb-pill pdb-pill-avg" title="Linked NMR companion PDB(s), not counted as separate structures: ${escapeHtml(it.avg_pdbs.join(", "))}">+${it.avg_pdbs.length} NMR linked</span>`
             : "";
 
         return `
@@ -2550,7 +2555,10 @@
       opt.value = String(mi);
       const notes = [];
       const tf = getTrainingFlag(inst, copyIdx, mn);
-      if (tf && tf.label) notes.push(tf.label);
+      if (tf) {
+        if (tf.nmr_ave_label && tf.label) notes.push(`${tf.nmr_ave_label} · ${tf.label}`);
+        else if (tf.label) notes.push(tf.label);
+      }
       const missCnt = missSum[`${copyIdx}:${mn}`];
       if (missCnt) notes.push(`missing ${missCnt} atoms`);
       const suffix = notes.length ? ` (${notes.join(", ")})` : "";
@@ -2887,9 +2895,6 @@
     // Build exact identity caption + explicit disclosures
     const resTxt = inst.resolution != null ? `${inst.resolution} Å` : "N/A";
     const ctxHtml = renderCopyContextHtml(av);
-    const avgFlagHtml = inst.nmr_avg_of
-      ? `<span class="badge-nmr-avg" title="${escapeHtml(inst.nmr_avg_note || "")}">${escapeHtml(inst.nmr_avg_type || "NMR avg")} of ${escapeHtml(inst.nmr_avg_of)} (not counted)</span>`
-      : "";
     const metalEls = [...new Set((av.metals || []).map((m) => m.el))];
     const metalFlagHtml = metalEls.length
       ? `<span class="badge-metal" style="margin-left:5px" title="Non-covalent coordinated virtual metal ion(s) shown in 3D (not part of the 2D covalent graph)">+Virtual ${escapeHtml(metalEls.join(", "))}</span>`
@@ -2903,12 +2908,22 @@
       ? `<span class="active-model-pill" title="Deposited ensemble model ${escapeHtml(av.modelNum)} of ${av.nModels}">Model ${escapeHtml(av.modelNum)}/${av.nModels}</span>`
       : `<span class="active-model-pill">Model ${escapeHtml(av.modelNum)}/1</span>`;
 
+    const nmrAvePillHtml =
+      av.trainingFlag && av.trainingFlag.nmr_ave_label
+        ? `<span class="badge-nmr-ave-confirmed" title="Verified NMR average scoped strictly to ${escapeHtml(inst.pdb_id)} · Ch ${escapeHtml(dispChStr)} · Model ${escapeHtml(av.modelNum)}/${av.nModels}">${escapeHtml(av.trainingFlag.nmr_ave_label)}</span>`
+        : inst.nmr_avg_of && inst.nmr_avg_confirmed === false
+          ? `<span class="badge-nmr-companion-unv" title="${escapeHtml(inst.nmr_avg_note || "")}">NMR companion of ${escapeHtml(inst.nmr_avg_of)} (review)</span>`
+          : "";
     const trainingFlagPillHtml = av.trainingFlag
-      ? `<span class="badge-training-bad" title="Explicit curator flag scoped strictly to ${escapeHtml(inst.pdb_id)} · Ch ${escapeHtml(dispChStr)} · Model ${escapeHtml(av.modelNum)}/${av.nModels}">${escapeHtml(av.trainingFlag.label)}</span>`
+      ? `<span class="badge-training-bad" title="Explicit training flag scoped strictly to ${escapeHtml(inst.pdb_id)} · Ch ${escapeHtml(dispChStr)} · Model ${escapeHtml(av.modelNum)}/${av.nModels}">${escapeHtml(av.trainingFlag.label)}</span>`
       : "";
     const trainingFlagBannerHtml = av.trainingFlag
-      ? `<div class="training-flag-banner"><b>Curator Flag &mdash; ${escapeHtml(av.trainingFlag.label)}</b> (${escapeHtml(inst.pdb_id)} &middot; Ch ${escapeHtml(dispChStr)} &middot; Model ${escapeHtml(av.modelNum)}/${av.nModels}): ${escapeHtml(av.trainingFlag.reason)}</div>`
-      : "";
+      ? av.trainingFlag.nmr_ave_label
+        ? `<div class="training-flag-banner"><b>NMR Average Audit &mdash; ${escapeHtml(av.trainingFlag.nmr_ave_label)} &middot; ${escapeHtml(av.trainingFlag.label)}</b> (${escapeHtml(inst.pdb_id)} &middot; Ch ${escapeHtml(dispChStr)} &middot; Model ${escapeHtml(av.modelNum)}/${av.nModels}): ${escapeHtml(av.trainingFlag.reason)}</div>`
+        : `<div class="training-flag-banner"><b>Curator Flag &mdash; ${escapeHtml(av.trainingFlag.label)}</b> (${escapeHtml(inst.pdb_id)} &middot; Ch ${escapeHtml(dispChStr)} &middot; Model ${escapeHtml(av.modelNum)}/${av.nModels}): ${escapeHtml(av.trainingFlag.reason)}</div>`
+      : inst.nmr_avg_of && inst.nmr_avg_confirmed === false
+        ? `<div class="curation-override-note"><b>Uncertain Legacy NMR Companion (Not Flagged Bad for Training):</b> ${escapeHtml(inst.nmr_avg_note || "")}</div>`
+        : "";
 
     const curationHtml = inst.curation_override
       ? `<div class="curation-override-note"><b>Curated Topology / Default Provenance${inst.raw_ccd_id ? ` (Raw PDB CCD ${escapeHtml(inst.raw_ccd_id)})` : ""}:</b> ${escapeHtml(inst.curation_override)}</div>`
@@ -2946,7 +2961,7 @@
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;flex-wrap:wrap">
         <span style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">
           <b><a href="https://www.rcsb.org/structure/${inst.pdb_id}" target="_blank" rel="noopener">${inst.pdb_id}</a></b>
-          ${copyPillHtml}${modelPillHtml}${trainingFlagPillHtml}${avgFlagHtml}${metalFlagHtml}
+          ${copyPillHtml}${modelPillHtml}${nmrAvePillHtml}${trainingFlagPillHtml}${metalFlagHtml}
           <span>&middot; ${escapeHtml(inst.method)} &middot; Res: ${resTxt} &middot; ${escapeHtml(inst.release_date || "")}</span>
         </span>
         <span>${ctxHtml}</span>
@@ -3451,11 +3466,18 @@
     sel.innerHTML = "";
     const tbody = $("modal-pdb-tbody");
     tbody.innerHTML = "";
-    const nIndepInst = det.instances.filter((x) => !x.nmr_avg_of).length;
-    const nAvgInst = det.instances.length - nIndepInst;
+    const idxEntry = state.indexById[det.id] || {};
+    const uncountedSet = new Set(idxEntry.avg_pdbs || []);
+    const nUncountedInst = det.instances.filter((x) => uncountedSet.has(x.pdb_id)).length;
+    const nIndepInst = det.instances.length - nUncountedInst;
+    const allUncConfirmed = nUncountedInst > 0 && det.instances
+      .filter((x) => uncountedSet.has(x.pdb_id))
+      .every((x) => x.nmr_avg_confirmed === true);
     $("modal-pdb-count").textContent =
-      nAvgInst > 0
-        ? `Experimental PDB Structures (${nIndepInst} + ${nAvgInst} NMR avg, uncounted)`
+      nUncountedInst > 0
+        ? allUncConfirmed
+          ? `Experimental PDB Structures (${nIndepInst} + ${nUncountedInst} NMR ave, uncounted)`
+          : `Experimental PDB Structures (${nIndepInst} + ${nUncountedInst} linked NMR companion${nUncountedInst > 1 ? "s" : ""}, uncounted)`
         : `Experimental PDB Structures (${det.instances.length})`;
 
     det.instances.forEach((inst, idx) => {
@@ -3464,6 +3486,11 @@
       const nCopies = inst.n_copies || 1;
       const nModels = inst.n_models || 1;
       const dispCh = (inst.displayed_chains || inst.auth_chains || []).join(",");
+      const isUncounted = uncountedSet.has(inst.pdb_id);
+      const isConfPairedAve = Boolean(inst.nmr_avg_of && inst.nmr_avg_confirmed === true);
+      const isConfStandaloneAve = Boolean(inst.nmr_avg_standalone && inst.nmr_avg_confirmed === true);
+      const isUnvCompanion = Boolean(inst.nmr_avg_of && inst.nmr_avg_confirmed === false);
+      const embModels = Array.isArray(inst.embedded_nmr_ave_models) ? inst.embedded_nmr_ave_models : [];
       if (has3d) {
         const opt = document.createElement("option");
         opt.value = String(idx);
@@ -3471,18 +3498,32 @@
         const copyPart = nCopies > 1 ? `${nCopies} copies, def Ch ${dispCh}` : `Ch ${dispCh}`;
         const modPart = nModels > 1 ? `, ${nModels} models` : "";
         const metSuffix = instMetalEls.length ? ` [+${instMetalEls.join(",")}]` : "";
-        const avgSuffix = inst.nmr_avg_of ? ` — ${inst.nmr_avg_type || "avg"} of ${inst.nmr_avg_of}, uncounted` : "";
+        let avgSuffix = "";
+        if (isConfPairedAve) {
+          avgSuffix = ` — NMR ave of ${inst.nmr_avg_of}, bad for training${isUncounted ? ", uncounted" : ""}`;
+        } else if (isConfStandaloneAve) {
+          avgSuffix = ` — NMR ave, bad for training`;
+        } else if (isUnvCompanion) {
+          avgSuffix = ` — NMR companion of ${inst.nmr_avg_of} (review${isUncounted ? ", uncounted" : ""})`;
+        } else if (embModels.length > 0) {
+          avgSuffix = ` [Model ${embModels.join(",")}: NMR ave · bad for training]`;
+        }
         opt.textContent = `${inst.pdb_id} (${copyPart}${modPart}, ${rStr}${metSuffix}${avgSuffix})`;
         sel.appendChild(opt);
       }
 
       const tr = document.createElement("tr");
       tr.dataset.idx = String(idx);
-      if (inst.nmr_avg_of) tr.classList.add("nmr-avg-row");
+      if (isConfPairedAve || isConfStandaloneAve || isUnvCompanion) tr.classList.add("nmr-avg-row");
       const ctxBadge = renderPdbContextHtml(inst);
-      const avgBadge = inst.nmr_avg_of
-        ? `<span class="badge-nmr-avg" title="${escapeHtml(inst.nmr_avg_note || "")}">${escapeHtml(inst.nmr_avg_type || "NMR avg")} of ${escapeHtml(inst.nmr_avg_of)}</span>`
-        : "";
+      let avgBadge = "";
+      if (isConfPairedAve) {
+        avgBadge = `<span class="badge-nmr-ave-confirmed" style="margin-left:5px" title="${escapeHtml(inst.nmr_avg_note || "")}">NMR ave of ${escapeHtml(inst.nmr_avg_of)}</span><span class="badge-training-bad" style="margin-left:4px" title="Separately deposited NMR average PDB — flagged bad for training">bad for training</span>`;
+      } else if (isConfStandaloneAve) {
+        avgBadge = `<span class="badge-nmr-ave-confirmed" style="margin-left:5px" title="${escapeHtml(inst.nmr_avg_note || "")}">NMR ave</span><span class="badge-training-bad" style="margin-left:4px" title="Standalone deposited NMR minimized average PDB — flagged bad for training">bad for training</span>`;
+      } else if (isUnvCompanion) {
+        avgBadge = `<span class="badge-nmr-companion-unv" style="margin-left:5px" title="${escapeHtml(inst.nmr_avg_note || "")}">NMR companion of ${escapeHtml(inst.nmr_avg_of)} (review)</span>`;
+      }
       const metBadge = instMetalEls.length
         ? `<span class="badge-metal" style="margin-left:5px" title="${escapeHtml((inst.metals || []).map((m) => `Virtual ${m.el} (${m.comp}${m.seq}): ${m.coords.length} donors`).join("; "))}">+${escapeHtml(instMetalEls.join(","))}</span>`
         : "";
@@ -3492,9 +3533,12 @@
       const copyCell = nCopies > 1
         ? `<span title="All AU chains: ${escapeHtml(inst.auth_chains.join(", "))}">${escapeHtml(chainPreview)} <b>(&times;${nCopies})</b> <span style="color:var(--text-muted);font-size:0.7rem">def: ${escapeHtml(dispCh)}</span></span>`
         : escapeHtml(dispCh);
+      const embBadge = embModels.length > 0
+        ? ` <span class="badge-nmr-emb-model" title="${escapeHtml(inst.embedded_nmr_ave_note || "")}">Model ${escapeHtml(embModels.join(","))}: NMR ave &middot; bad for training</span>`
+        : "";
       const modelCell = nModels > 1
-        ? `<span class="badge-models">${nModels} models</span>`
-        : `1`;
+        ? `<span class="badge-models">${nModels} models</span>${embBadge}`
+        : `1${embBadge}`;
       tr.innerHTML = `
         <td><a href="https://www.rcsb.org/structure/${inst.pdb_id}" target="_blank" rel="noopener"><b>${inst.pdb_id}</b></a>${avgBadge}${metBadge}</td>
         <td>${copyCell}</td>
@@ -4941,8 +4985,11 @@
       const missingTag = av.missingAtoms && av.missingAtoms.length > 0
         ? `\n>  <MISSING_ATOMS_NOTE>\nDeposited Model ${av.modelNum} omits ${av.missingAtoms.length} heavy atoms relative to Model 1: ${av.missingAtoms.join(",")}\n`
         : "";
+      const nmrAveTag = av.trainingFlag && av.trainingFlag.nmr_ave_label
+        ? `\n>  <NMR_AVE_LABEL>\n${av.trainingFlag.nmr_ave_label}\n${av.trainingFlag.nmr_ave_parent ? `\n>  <NMR_AVE_PARENT_PDB>\n${av.trainingFlag.nmr_ave_parent}\n` : ""}`
+        : "";
       const flagTag = av.trainingFlag
-        ? `\n>  <TRAINING_FLAG>\n${av.trainingFlag.label}\n\n>  <TRAINING_FLAG_REASON>\n${av.trainingFlag.reason}\n`
+        ? `${nmrAveTag}\n>  <TRAINING_FLAG>\n${av.trainingFlag.label}\n\n>  <TRAINING_FLAG_REASON>\n${av.trainingFlag.reason}\n`
         : "";
       if (det._isCandidate && det._candRaw) {
         const cd = det._candRaw;
@@ -4965,10 +5012,20 @@
       if (!det) return;
       const blocks = det.instances
         .filter((x) => Boolean(x.mol_block))
-        .map(
-          (inst) =>
-            `${inst.mol_block}\n>  <GROUP_ID>\n${det.id}\n\n>  <PDB_ID>\n${inst.pdb_id}\n\n>  <DISPLAYED_CHAINS>\n${(inst.displayed_chains || inst.auth_chains).join(",")}\n\n>  <ALL_AU_CHAINS>\n${inst.auth_chains.join(",")}\n\n>  <MODEL>\n1 of ${inst.n_models || 1}\n\n>  <SMILES>\n${det.smiles}\n\n$$$$\n`
-        );
+        .map((inst) => {
+          const defCi = inst.default_copy_idx ?? 0;
+          const m1Tf = getTrainingFlag(inst, defCi, "1");
+          const m1NmrTag = m1Tf && m1Tf.nmr_ave_label
+            ? `\n>  <NMR_AVE_LABEL>\n${m1Tf.nmr_ave_label}\n${m1Tf.nmr_ave_parent ? `\n>  <NMR_AVE_PARENT_PDB>\n${m1Tf.nmr_ave_parent}\n` : ""}`
+            : "";
+          const m1FlagTag = m1Tf
+            ? `${m1NmrTag}\n>  <TRAINING_FLAG>\n${m1Tf.label}\n\n>  <TRAINING_FLAG_REASON>\n${m1Tf.reason}\n`
+            : "";
+          const embNote = Array.isArray(inst.embedded_nmr_ave_models) && inst.embedded_nmr_ave_models.length > 0
+            ? `\n>  <EMBEDDED_NMR_AVE_MODELS>\nModel ${inst.embedded_nmr_ave_models.join(",")} (flagged NMR ave / bad for training; other ensemble models unflagged)\n`
+            : "";
+          return `${inst.mol_block}\n>  <GROUP_ID>\n${det.id}\n\n>  <PDB_ID>\n${inst.pdb_id}\n\n>  <DISPLAYED_CHAINS>\n${(inst.displayed_chains || inst.auth_chains).join(",")}\n\n>  <ALL_AU_CHAINS>\n${inst.auth_chains.join(",")}\n\n>  <MODEL>\n1 of ${inst.n_models || 1}\n\n>  <SMILES>\n${det.smiles}\n${m1FlagTag}${embNote}\n$$$$\n`;
+        });
       if (blocks.length === 0) return;
       downloadFile(`${det.id}_all_3d.sdf`, blocks.join(""), "chemical/x-mdl-sdfile");
     });
@@ -5004,7 +5061,9 @@
         "group_id", "confidence", "reason", "canonical", "heavy_atoms", "mol_weight",
         "max_ring_size", "ring_amides", "residues", "n_pdbs", "best_resolution",
         "protein_bound", "dna_bound", "rna_bound", "unbound", "covalent_to_protein",
-        "pdb_ids", "nmr_avg_pdbs_uncounted", "smiles", "inchikey", "name",
+        "pdb_ids", "nmr_avg_pdbs_uncounted", "confirmed_nmr_ave_pdbs",
+        "embedded_nmr_ave_models", "bad_for_training_conformers",
+        "smiles", "inchikey", "name",
       ];
       const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
       const lines = [header.join(",")];
@@ -5029,6 +5088,9 @@
             it.cov === 1 ? "true" : "false",
             it.all_pdbs.join(";"),
             (it.avg_pdbs || []).join(";"),
+            (it.nmr_ave_pdbs || []).join(";"),
+            (it.emb_nmr_ave || []).join(";"),
+            (it.bad_conf || []).join(";"),
             it.smi,
             it.ik,
             it.n,
@@ -5060,6 +5122,9 @@
         covalent_to_protein: it.cov === 1,
         pdb_ids: it.all_pdbs,
         nmr_avg_pdbs_uncounted: it.avg_pdbs || [],
+        confirmed_nmr_ave_pdbs: it.nmr_ave_pdbs || [],
+        embedded_nmr_ave_models: it.emb_nmr_ave || [],
+        bad_for_training_conformers: it.bad_conf || [],
         best_resolution: it.res,
         smiles: it.smi,
         inchikey: it.ik,

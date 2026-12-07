@@ -40,7 +40,7 @@
   "proposed_removal_graphs": 0,
   "manually_removed_count": 91,
   "nmr_average_companion_pdbs": 0,
-  "data_version": "20261207-1120-cand-reconciled-2d3d",
+  "data_version": "20261207-1145-nmr-ave-audit",
   "metal_coordinated_graphs": 118,
   "metal_coordinated_instances": 132,
   "virtual_metal_ions_total": 174,
@@ -87,14 +87,58 @@
     "rna_bound": 97
   },
   "curator_training_flags": {
-    "flagged_conformers": 21,
-    "scope": "conformer (PDB / AU copy / model) \u2014 explicit curator flags only, never graph-level or auto-applied",
+    "flagged_conformers": 57,
+    "prior_curator_geometry_flags": 21,
+    "nmr_average_flags": 36,
+    "scope": "conformer (PDB / AU copy / model) \u2014 never leaks onto parent PDBs, non-average ensemble members, or unrelated graph instances",
     "entries": {
       "CP00778/2IAE": [
         "copy 1 (Ch N) model 1 only; Ch M unflagged"
       ],
       "CP02688/2RMI": [
         "copy 0 (Ch A) models 1..20 individually (20/20)"
+      ],
+      "confirmed_embedded_nmr_averages": [
+        "CP00767/1PQQ Model 21/21 (NMR ave, bad for training)",
+        "CP02712/1EWS Model 20/20 (NMR ave, bad for training)",
+        "CP01246/2J15 Model 21/21 (NMR ave, bad for training)",
+        "CP00845/1NXN Model 1/20 (NMR ave, bad for training)",
+        "CP02275/1DU9 Model 1/25 (NMR ave, bad for training)",
+        "CP02523/1EMX Model 26/26 (NMR ave, bad for training)",
+        "CP00275/1MA2 Model 1/31 (NMR ave, bad for training)",
+        "CP00275/1MA5 Model 1/31 (NMR ave, bad for training)",
+        "CP02708/1PB5 Model 1/16 (NMR ave, bad for training)",
+        "CP02446/1Q2K Model 1/21 (NMR ave, bad for training)",
+        "CP02434/1RJI Model 1/21 (NMR ave, bad for training)",
+        "CP00812/1YL8 Model 1/21 (NMR ave, bad for training)",
+        "CP01001/1YL9 Model 1/21 (NMR ave, bad for training)"
+      ],
+      "confirmed_separate_paired_nmr_averages": [
+        "CP00286/1B5N (NMR ave of 1B1V, bad for training)",
+        "CP00040/1CTI (NMR ave of 2CTI, bad for training)",
+        "CP00002/1CYA (NMR ave of 1CYB, bad for training)",
+        "CP00162/1EVB (NMR ave of 1EVA, bad for training)",
+        "CP00543/1EVD (NMR ave of 1EVC, bad for training)",
+        "CP00237/1GJE (NMR ave of 1IMW, bad for training)",
+        "CP00232/1GJF (NMR ave of 1IN2, bad for training)",
+        "CP00230/1GJG (NMR ave of 1IN3, bad for training)",
+        "CP00302/1K48 (NMR ave of 1JJZ, bad for training)",
+        "CP00097/1NIL (NMR ave of 1NIM, bad for training)",
+        "CP02719/1OMB (NMR ave of 1OMA, bad for training)",
+        "CP00048/1SOC (NMR ave of 2SOC, bad for training)",
+        "CP00290/1TCG (NMR ave of 1TCJ, bad for training)",
+        "CP00284/1TCH (NMR ave of 1TCK, bad for training)"
+      ],
+      "confirmed_separate_standalone_nmr_averages": [
+        "CP00003/1DSC (NMR ave, bad for training)",
+        "CP00003/1DSD (NMR ave, bad for training)",
+        "CP02180/1HP9 (NMR ave, bad for training)",
+        "CP01129/1IM7 (NMR ave, bad for training)",
+        "CP00771/1LCM (NMR ave, bad for training)",
+        "CP00058/1WO0 (NMR ave, bad for training)",
+        "CP00058/1WO1 (NMR ave, bad for training)",
+        "CP02038/2JNR (NMR ave, bad for training)",
+        "CP02234/2JSB (NMR ave, bad for training)"
       ]
     }
   },
@@ -121,5 +165,17 @@
     "dkp_target_corrections": 16,
     "historical_exclusions_ledger": "data/historical_exclusions.json",
     "regression_check": "filter_code/test_candidate_reconciliation.py"
+  },
+  "nmr_average_audit": {
+    "audit_file": "data/nmr_average_audit.json",
+    "nmr_graphs_audited": 924,
+    "nmr_unique_pdbs_audited": 1060,
+    "nmr_copies_audited": 1083,
+    "nmr_conformers_audited": 19649,
+    "confirmed_embedded_averages": 13,
+    "confirmed_separate_paired_averages": 14,
+    "confirmed_separate_standalone_averages": 9,
+    "uncertain_for_review": 17,
+    "regression_check": "filter_code/test_nmr_average_audit.py"
   }
 }
