@@ -96,6 +96,7 @@ SMARTS_TRIAZOLE = Chem.MolFromSmarts("c1nnnc1")
 SMARTS_PHOSPHODIESTER = Chem.MolFromSmarts("[OX2][PX4](=[OX1])[OX2]")
 SMARTS_PYRANOSE = Chem.MolFromSmarts("[CX4]1[OX2][CX4]([OX2])[CX4][CX4][CX4]1")
 SMARTS_PYRROLE_LIKE = Chem.MolFromSmarts("[#7;r5]1[#6;r5][#6;r5][#6;r5][#6;r5]1")
+SMARTS_GLYCOLURIL = Chem.MolFromSmarts("[#7]1[#6](=[OX1])[#7][#6]2[#6]1[#7][#6](=[OX1])[#7]2")
 
 _UNCHARGER = rdMolStandardize.Uncharger()
 
@@ -732,6 +733,7 @@ def _classify_component(
     phosphodiesters = _matches(SMARTS_PHOSPHODIESTER)
     pyranoses = _matches(SMARTS_PYRANOSE)
     pyrroles = _matches(SMARTS_PYRROLE_LIKE)
+    glycolurils = _matches(SMARTS_GLYCOLURIL)
 
     # Count motifs whose key bond atoms lie inside the macrocyclic ring.
     # Because any atom in a cycle has degree >= 2, checking both C and N of [C](=[O])[N]
@@ -827,6 +829,9 @@ def _classify_component(
     if len(pyranoses) >= 3 and n_peptide_residues == 0 and n_ring_amides_eff == 0:
         return None
 
+    # 4. Cucurbiturils / glycoluril cyclic-urea hosts (route to low tier rather than high)
+    is_cucurbituril = len(glycolurils) >= 3 and n_aa_motifs_in_ring == 0 and n_peptide_residues == 0
+
     # --- Tiered Confidence Classification ---
     confidence = None
     reason = None
@@ -834,8 +839,12 @@ def _classify_component(
     has_macro_ge12 = effective_max_ring >= 12
     has_small_ring_9_11 = (not has_macro_ge12) and (9 <= max_mcb_ring <= 11)
 
+    if is_cucurbituril and has_macro_ge12:
+        confidence = "low"
+        reason = "cucurbituril_glycoluril_macrocycle"
+
     # TIER 1: HIGH-CONFIDENCE CYCLIC PEPTIDES
-    if has_macro_ge12:
+    if confidence is None and has_macro_ge12:
         if (
             (n_peptide_residues >= 3 or (has_peptide_poly and n_residues >= 3))
             and (n_ring_amides_eff >= 1 or n_pep_res_in_ring >= 2)
