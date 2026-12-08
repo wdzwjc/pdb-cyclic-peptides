@@ -68,6 +68,21 @@ a:hover { text-decoration: underline; }
 }
 .btn-primary { background: #0284c7; color: #fff; }
 .btn-primary:hover { background: #0369a1; }
+.btn-csd-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: linear-gradient(135deg, rgba(52, 211, 153, 0.2), rgba(56, 189, 248, 0.22));
+  color: #d1fae5;
+  border-color: rgba(52, 211, 153, 0.55);
+  text-decoration: none;
+}
+.btn-csd-switcher:hover {
+  background: linear-gradient(135deg, rgba(52, 211, 153, 0.34), rgba(56, 189, 248, 0.36));
+  border-color: var(--green);
+  color: #fff;
+  text-decoration: none;
+}
 .btn-outline { background: var(--surface); color: var(--text); border-color: var(--border); }
 .btn-outline:hover { border-color: var(--blue); color: var(--blue); }
 .btn-link { background: none; border: none; color: var(--blue); font-size: 0.8rem; cursor: pointer; padding: 0; }

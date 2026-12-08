@@ -5852,6 +5852,11 @@
       updateSliderVisual();
       applyFiltersAndRender();
 
+      const openIdParam = (params.get("id") || "").trim().toUpperCase();
+      if (openIdParam && state.itemById && state.itemById.has(openIdParam)) {
+        openDetailModal(openIdParam);
+      }
+
       const wsParam = params.get("workspace");
       const candParam = (params.get("cand") || "").trim().toUpperCase();
       if (wsParam === "candidates" || wsParam === "quarantined" || wsParam === "excluded" || wsParam === "terms") {
