@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261208-2300" />
+  <link rel="stylesheet" href="styles.css?v=20261209-1320" />
   <script src="https://3dmol.org/build/3Dmol-min.js"></script>
 </head>
 <body>
@@ -327,9 +327,9 @@
         <div class="toolbar-right">
           <label class="inline-label">Sort:
             <select id="sort-select">
-              <option value="pdbs_desc">Most PDB Structures</option>
-              <option value="ha_asc">Heavy Atoms (Low &rarr; High)</option>
+              <option value="ha_asc" selected>Heavy Atoms (Low &rarr; High)</option>
               <option value="ha_desc">Heavy Atoms (High &rarr; Low)</option>
+              <option value="pdbs_desc">Most PDB Structures</option>
               <option value="ring_desc">Largest Macrocycle Ring</option>
               <option value="mw_asc">Molecular Weight (Low &rarr; High)</option>
               <option value="res_asc">Best Resolution</option>
@@ -833,6 +833,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=20261208-2300"></script>
+  <script src="app.js?v=20261209-1320"></script>
 </body>
 </html>

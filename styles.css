@@ -486,7 +486,7 @@ input:focus, select:focus { outline: none; border-color: var(--blue); }
 }
 .seg-btn.active { background: var(--surface-2); color: var(--text); }
 
-.checkbox-list { display: flex; flex-direction: column; gap: 4px; max-height: 180px; overflow-y: auto; }
+.checkbox-list { display: flex; flex-direction: column; gap: 4px; }
 .cb-item { display: flex; align-items: center; justify-content: space-between; font-size: 0.78rem; color: var(--text); cursor: pointer; }
 .cb-item label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .cb-count { color: var(--text-muted); font-size: 0.72rem; font-family: 'JetBrains Mono', monospace; }

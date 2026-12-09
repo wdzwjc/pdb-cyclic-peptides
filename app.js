@@ -42,7 +42,7 @@
     maxRes: null,
     reason: "all",
     cycTypes: new Set(),
-    sort: "pdbs_desc",
+    sort: "ha_asc",
     // Inspection mode & persistent manual reviews
     inspectMode: false,
     boldRing: false,
